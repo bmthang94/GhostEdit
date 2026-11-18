@@ -5,7 +5,7 @@
 | Baseline | `de1ed14450ff4f189b11cabc88ae1ba89efcd3c0`, Socket `cdb72b15-82e9-4e19-b384-4e424088084b` |
 | Owner decision | The owner approved both Phase 1 scope items on 18 November 2026 and later authorized foreground testing with disposable text and a private Socket scan limited to the two npm manifests. |
 | Candidate | `6f43b30f19540263f27868f19ea060a09fa6e1fc` on `security/english-coach-phase-1`. |
-| Gate | Pending foreground verification and owner sign-off. [Post-remediation audit](02-post-remediation-audit.md). |
+| Gate | Blocked by the Orca replacement failure. Owner sign-off remains pending. [Post-remediation audit](02-post-remediation-audit.md). |
 
 ## Dependency and build changes
 
@@ -48,7 +48,7 @@ Commands ran in a private staging directory with a scrubbed environment and a di
 | Probe against packaged native files | uiohook, nut-js, ONNX, sharp (including PNG encoding) and the Accessibility addon loaded under Electron arm64. The native keyboard hook remained idle. |
 | Built-in inference and compatible transport | Reached worker health HTTP 200 over a private Unix socket. Models returned 401 without authentication. A real Bonsai 1.7B inference corrected a disposable sentence. See the [audit](02-post-remediation-audit.md) for HTTP adapter coverage. |
 
-The first builds exposed the Forge main filename change, ASAR links escaping from npm `.bin`, and an ad-hoc hardened-runtime error while mapping Electron Framework. Subsequent builds corrected each and ran on Apple Silicon. The ad-hoc candidate uses no Hardened Runtime flag and keeps the Electron renderer sandbox enabled. Distribution requires a project signing/notarization policy. The first foreground attempt stopped at `screen_locked` before a test window opened. Selection, edit, cancel and focus cases remain pending in TextEdit and Orca, along with live authenticated CLI tests on disposable provider accounts. Installed CLI versions checked were Codex 0.169.1, Claude Code 2.1.327 and Gemini CLI 0.22.4.
+The first builds exposed the Forge main filename change, ASAR links escaping from npm `.bin`, and an ad-hoc hardened-runtime error while mapping Electron Framework. Subsequent builds corrected each and ran on Apple Silicon. The ad-hoc candidate uses no Hardened Runtime flag and keeps the Electron renderer sandbox enabled. Distribution requires a project signing/notarization policy. The first foreground attempt stopped at `screen_locked` before a test window opened. After the Mac was unlocked, the coordinator verified TextEdit acceptance, rejection and protection against stale and closed targets. Orca captured the selection and showed a review, but Accept left the draft unchanged and reported an unconfirmed replacement. The independent AGY test and live authenticated CLI tests remain pending. See the [foreground evidence](02-post-remediation-audit.md#foreground-qa-on-apple-m2). Installed CLI versions checked were Codex 0.169.1, Claude Code 2.1.327 and Gemini CLI 0.22.4.
 
 ## Deliverables and rollback
 

@@ -1,6 +1,6 @@
 # Phase 1 post-remediation audit · 18 November 2026 ICT
 
-**Security Gate pending.** The signed local arm64 candidate builds and launches on Apple Silicon. Foreground Accessibility and edit verification in Orca and TextEdit and owner sign-off remain open. Phase 2 remains pending.
+**Security Gate pending.** The signed local arm64 candidate builds and launches on Apple Silicon. Foreground TextEdit replacement passed. The Orca draft stayed unchanged after Accept, and owner sign-off remains open. Phase 2 remains pending.
 
 ## Audit inputs and results
 
@@ -33,13 +33,26 @@ The remaining production Moderate finding is [GHSA-5v7r-6r5c-r473](https://githu
 - Fuses are disabled for RunAsNode, Node environment options, Node CLI inspection arguments and extra file-protocol privileges. Cookie encryption, embedded ASAR integrity and loading only from ASAR are enabled.
 - `app.asar` contains compiled main/preload/renderer and the loader's verified llama manifest. `app.asar.unpacked` contains uiohook arm64, nut-js universal macOS, ONNX arm64 and sharp arm64 binaries, along with native files for other supported platforms from upstream packages. `Frameworks` contains arm64 Electron and its helpers. `Resources` contains the arm64 selection addon and llama.cpp executable/libraries. The hardware tests used a disposable profile under the current macOS login.
 - The arm64 app booted the pinned Bonsai 1.7B model with no account credential. The packaged process reached health status 200 and returned 401 without the socket credential. Inference corrected the synthetic sentence “She go to school every day.” to “She goes to school every day.” The production OpenAI-compatible adapter also discovered the model and completed two real requests against a separate temporary loopback llama server. The requests exercised the Ollama preset's non-streaming adapter and the Custom preset's SSE adapter. No Ollama daemon or hosted service was used. Unit tests covered API origin constraints, provider-error redaction, role authorization and explicit preview actions.
-- The macOS Accessibility APIs expose capture, check and replacement as separate calls. No compare-and-set is available. The implementation rechecks immediately before setting one attribute and never retries an uncertain edit. Full focused-editor behavior, including mismatched windows with identical text, selection changes and Rich Text pasteboard behavior, needs foreground verification. The first authorized attempt returned `screen_locked` before a test window opened. Unsupported controls fail closed.
+- The macOS Accessibility APIs expose capture, check and replacement as separate calls. No compare-and-set is available. The implementation rechecks immediately before setting one attribute and never retries an uncertain edit.
+
+## Foreground QA on Apple M2
+
+The first authorized attempt returned `screen_locked` before a window opened. After the owner unlocked the Mac, the coordinator tested the signed app with a fresh profile, pinned offline Bonsai 1.7B and disposable text. The results below are from the coordinator run. The AGY run is independent.
+
+| Case | Observed result |
+|---|---|
+| TextEdit capture and acceptance | `Cmd+Shift+E` opened a review of “She go to school every day.” The original was intact while review was open. After Accept, the original window regained focus and the selected text read “She goes to school every day.” A second window with the same original sentence remained unchanged. |
+| TextEdit rejection | Reject closed the review. The original sentence remained in the focused TextEdit window. |
+| TextEdit stale or closed target | Switching to a second window with identical selected text and accepting preserved both windows. Closing the source during review and then accepting also preserved the closed file and the remaining window. GhostEdit displayed “The original window, field or selection changed. Select the text and try again.” for the closed target. The pasteboard change count was unchanged across both attempts. |
+| Orca composer | `Cmd+Shift+E` read the draft and opened the correct review. The draft regained focus after Accept, but the original text remained and the isolated history contained only the successful TextEdit edit. The pasteboard change count stayed unchanged. GhostEdit displayed “The target did not confirm replacement. Check the original field before trying again.” A read-only Accessibility probe reported an `AXTextArea`, a readable selected range and a settable selected-text attribute before review. The observed failure leaves both the write call and its readback as possible causes. |
+
+The isolated process log also recorded intermittent HUD load errors (`ERR_FAILED (-2)`). The coordinator did not exercise the clipboard-only path, clipboard format preservation under a concurrent copy, or the Accessibility-denied path. The Orca replacement result blocks the gate.
 
 ## Open validation and approval
 
 | Owner | Remaining criterion |
 |---|---|
-| Project owner and QA | Verify application in TextEdit and Orca with disposable text. Cover Accessibility denied/granted, shortcut dispatch to the focused editor, rejection, closed targets, duplicate text in different windows, stale ranges, failed write, rich clipboard data and concurrent clipboard updates. |
+| Project owner and QA | Investigate the failed Orca write and repeat the packaged foreground test. Complete the Accessibility-denied and clipboard-only concurrency and format cases, and review the intermittent HUD load errors. |
 | Project owner | Supply disposable provider credentials if live vendor CLI and hosted API tests are required. Current evidence covers CLI arguments, isolated stdin, timeout and output paths in the regression suite, and real local inference. |
 | Project owner | Provide the Socket CLI token with `full-scans:create` in `bmthang` so the authorized private scan can run, or explicitly accept the existing scan plus the refreshed npm audits for this gate. |
 | Project owner | Accept documented residuals and approve the Security Gate separately before any Phase 2 work. Signed distribution and update-feed approval require the project's signing identity and ownership. |
