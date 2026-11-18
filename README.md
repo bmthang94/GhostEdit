@@ -91,7 +91,7 @@
 ## Requirements
 
 - **Build tools** — Node.js 22.17 or later (verified with 24.11.1 and npm 11.7.0). macOS packaging also requires Xcode Command Line Tools.
-- **macOS 13.3 or later** — The verified selection workflow is implemented using macOS Accessibility. This candidate was tested on Apple Silicon.
+- **macOS 14 or later** — The verified selection workflow is implemented using macOS Accessibility. This candidate was tested on Apple Silicon.
 - **Accessibility permissions** — Enable GhostEdit in System Settings > Privacy & Security > Accessibility to read and replace selected text.
 
 ### Optional (for cloud providers)

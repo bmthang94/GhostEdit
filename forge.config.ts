@@ -171,7 +171,7 @@ const config: ForgeConfig = {
     },
     extraResource: ICON_EXTRA_RESOURCES,
     extendInfo: {
-      LSMinimumSystemVersion: '13.3',
+      LSMinimumSystemVersion: '14.0',
       LSUIElement: true, // Hide from dock on macOS
     },
   },
