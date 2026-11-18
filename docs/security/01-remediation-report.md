@@ -4,7 +4,7 @@
 |---|---|
 | Baseline | `de1ed14450ff4f189b11cabc88ae1ba89efcd3c0`, Socket `cdb72b15-82e9-4e19-b384-4e424088084b` |
 | Owner decision | The owner approved both Phase 1 scope items in chat on 18 November 2026. |
-| Candidate | `74665249eb60b745be6f6556bcbf1c37ddb089df` on `security/english-coach-phase-1`. |
+| Candidate | `6f43b30f19540263f27868f19ea060a09fa6e1fc` on `security/english-coach-phase-1`. |
 | Gate | Pending foreground verification and owner sign-off. [Post-remediation audit](02-post-remediation-audit.md). |
 
 ## Dependency and build changes
@@ -19,7 +19,7 @@
 | Vite / Vitest | See baseline lock | 6.4.6 / 4.1.12. The final test run used a clean install of the new lock. |
 | llama.cpp | b11429 | b11429. Build always stages and hashes inputs from the pinned archive. Main verifies the exact runtime files against a manifest stored inside ASAR before launch. |
 
-The candidate lock has 707 package locations. A clean arm64 install contained 635 entries, all matching their locked versions. The tested host was Apple M2, macOS 27.2.1 (26B131), Node 24.11.1 and npm 11.7.0. The installed dependency engine ranges include Node 22.17.0. The packaged macOS deployment floor is recorded as 13.3 because the llama.cpp arm64 executable and libraries declare 13.3. Launch on that minimum version remains untested. [Lockfile](../../package-lock.json) · [Forge configuration](../../forge.config.ts) · [Electron release](https://releases.electronjs.org/release/v45.3.4)
+The candidate lock has 707 package locations. A clean arm64 install contained 635 entries, all matching their locked versions. The tested host was Apple M2, macOS 27.2.1 (26B131), Node 24.11.1 and npm 11.7.0. The installed dependency engine ranges include Node 22.17.0. The packaged macOS deployment floor is 14.0. The full Mach-O inventory found that the packaged ONNX and nut-js arm64 binaries require 14.0, above the 13.3 floor of llama.cpp. Launch on macOS 14 remains untested. [Lockfile](../../package-lock.json) · [Forge configuration](../../forge.config.ts) · [Electron release](https://releases.electronjs.org/release/v45.3.4)
 
 ## Application changes
 

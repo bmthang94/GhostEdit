@@ -6,7 +6,7 @@
 
 | Evidence | Baseline | Candidate |
 |---|---|---|
-| Commit | `de1ed14450ff4f189b11cabc88ae1ba89efcd3c0` | `74665249eb60b745be6f6556bcbf1c37ddb089df` |
+| Commit | `de1ed14450ff4f189b11cabc88ae1ba89efcd3c0` | `6f43b30f19540263f27868f19ea060a09fa6e1fc` |
 | Lock SHA-256 | `ab28ed96cc68ebac5c2b214b50990f021ace84e1d76d01220db0666c524f4fda` | `ec3ff168d175301307d1b17f9805d64420bba41ffab12c79eda4cbdbd70841b2` |
 | Socket scan | `cdb72b15-82e9-4e19-b384-4e424088084b` | Pending authorization for the private upload. |
 | Full npm audit | 1 Critical, 46 High, 14 Moderate, 3 Low | 0 Critical, 31 High, 7 Moderate, 0 Low |
@@ -48,9 +48,9 @@ The remaining production Moderate finding is [GHSA-5v7r-6r5c-r473](https://githu
 
 <table>
 <tr><th>File under <code>out/phase-1</code></th><th>SHA-256</th></tr>
-<tr><td><code>GhostEdit-1.9.0-arm64.dmg</code></td><td><code>7cfa33c9342bef43720862f329826a0b03c0359c10f5997290ca030c7af24394</code></td></tr>
-<tr><td><code>GhostEdit-darwin-arm64-1.9.0.zip</code></td><td><code>8ce6939be000c174f2c650f84f8de63bf44e2e6c4ccfe891f21e46a333d5b211</code></td></tr>
-<tr><td><code>GhostEdit.app/Contents/Resources/app.asar</code></td><td><code>e899f6bc5c9fc033557fffbeca32663c131caa6b6f89ea0ac505f5227ee17e82</code></td></tr>
+<tr><td><code>GhostEdit-1.9.0-arm64.dmg</code></td><td><code>98d3e73070fb1e67203d42e031aee5f61d37032b56141cf3726d7f96e9482115</code></td></tr>
+<tr><td><code>GhostEdit-darwin-arm64-1.9.0.zip</code></td><td><code>2da0e75a50485c72387a04687868df0630755aea30685b42977f3dff4de774b9</code></td></tr>
+<tr><td><code>GhostEdit.app/Contents/Resources/app.asar</code></td><td><code>38a1f69ab2999e0bb9bcde1df8768be5f5037c20076dbb38ba0dd957e58894e4</code></td></tr>
 </table>
 
-Run `shasum -a 256` on the listed paths and `codesign --verify --deep --strict out/phase-1/GhostEdit.app` on the bundle. Raw npm audits and package, renderer and runtime logs are in `out/phase-1/evidence` on the build host.
+Run `shasum -a 256` on the listed paths and `codesign --verify --deep --strict out/phase-1/GhostEdit.app` on the bundle. Both `hdiutil verify` and `unzip -tq` passed on the corresponding deliverables. Raw npm audits and package, renderer and runtime logs are in `out/phase-1/evidence` on the build host.
