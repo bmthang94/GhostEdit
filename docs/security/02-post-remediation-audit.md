@@ -8,11 +8,13 @@
 |---|---|---|
 | Commit | `de1ed14450ff4f189b11cabc88ae1ba89efcd3c0` | `6f43b30f19540263f27868f19ea060a09fa6e1fc` |
 | Lock SHA-256 | `ab28ed96cc68ebac5c2b214b50990f021ace84e1d76d01220db0666c524f4fda` | `ec3ff168d175301307d1b17f9805d64420bba41ffab12c79eda4cbdbd70841b2` |
-| Socket scan | `cdb72b15-82e9-4e19-b384-4e424088084b` | Owner authorized a manifest-only private scan. Socket returned 403 because the CLI token lacks `full-scans:create`. No scan ID was issued. |
+| Socket scan | `cdb72b15-82e9-4e19-b384-4e424088084b` | Owner authorized a manifest-only private scan. The initial 403 named `full-scans:create`. The retry after the reported permission change returned a generic 403 and issued no scan ID. |
 | Full npm audit | 1 Critical, 46 High, 14 Moderate, 3 Low | 0 Critical, 31 High, 7 Moderate, 0 Low |
 | Production npm audit | 0 Critical, 3 High, 7 Moderate, 0 Low | 0 Critical, 0 High, 7 Moderate, 0 Low |
 
-Baseline commands were `npm audit --package-lock-only --json` and the same with `--omit=dev`. Candidate commands were `npm audit --json` and `npm audit --omit=dev --json` after a clean install. All audit commands reported findings with exit 1. npm counts packages, including findings inherited through dependency edges. The Socket request used `--tmp --no-set-as-alerts-page` for the candidate commit and included only `package.json` and `package-lock.json`. The rejection is recorded in `out/phase-1/evidence/socket-create.json`. The candidate's 31 full-tree High entries originate from two unique High advisories. The seven Moderate entries originate from one unique Moderate advisory. [Baseline advisory ledger](advisories.csv) · [Phase 1 report](01-remediation-report.md)
+Baseline commands were `npm audit --package-lock-only --json` and the same with `--omit=dev`. Candidate commands were `npm audit --json` and `npm audit --omit=dev --json` after a clean install. All audit commands reported findings with exit 1. npm counts packages, including findings inherited through dependency edges. The candidate's 31 full-tree High entries originate from two unique High advisories. The seven Moderate entries originate from one unique Moderate advisory. [Baseline advisory ledger](advisories.csv) · [Phase 1 report](01-remediation-report.md)
+
+Socket creation requests used `--tmp --no-set-as-alerts-page` and included only the candidate's `package.json` and `package-lock.json`. The retries used manifests extracted from the candidate commit and verified the lock digest. The configured CLI credential could read the baseline scan metadata for `bmthang/GhostEdit`. A further retry after the owner reported adding `full-scans:create` again returned a generic 403 and issued no scan ID. After the owner signed in with a new token using `socket login --api-token`, another attempt also returned a generic 403. Responses are in `out/phase-1/evidence/socket-create.json`, `socket-create-retry.json`, `socket-create-current.json` and `socket-create-new-token.json` on the build host. [Socket scan permissions](https://docs.socket.dev/docs/socket-scan)
 
 ## Critical and High disposition
 
@@ -48,15 +50,19 @@ The first authorized attempt returned `screen_locked` before a window opened. Af
 
 The AGY run reproduced successful TextEdit replacement, confirmed no automatic apply after more than five seconds, and reported unchanged pasteboard change counts across acceptance, rejection, and stale and closed targets. It also reproduced the Orca failure. AGY observed that the Accessibility setter returned `kAXErrorSuccess` while reading the composer back showed the original text. This narrows the failure to the Orca edit failing to commit, rather than an error returned by the setter. GhostEdit reported `replacement-failed` instead of recording a successful edit. [AGY evidence on the build host](../../out/phase-1/evidence/foreground-agy.md)
 
-The isolated process log also recorded intermittent HUD load errors (`ERR_FAILED (-2)`). The coordinator did not exercise the clipboard-only path, clipboard format preservation under a concurrent copy, or the Accessibility-denied path. The Orca replacement result blocks the gate.
+The owner records the Orca result as a known limitation and plans explicit clipboard copy in Phase 2. [Decision](../../plans/handoffs/smart-safe-fallback-plan-update.md)
+
+AGY subsequently exercised the packaged native addon against a live TextEdit selection. Clipboard-only apply copied the correction without changing the document. A conflicting newer clipboard item retained its plain text and HTML, and apply returned `clipboard-changed`. An independently signed test bundle without Accessibility permission loaded the packaged addon and observed `accessibility-denied` on capture with no pasteboard change. These are component-level tests. The packaged application's clipboard-only review UI and its denied-permission message were not exercised by these tests. [AGY evidence](../../out/phase-1/evidence/foreground-remaining-agy.md)
+
+The isolated process log recorded intermittent HUD load errors (`ERR_FAILED (-2)`). AGY reproduced the same error in a separate Electron example by closing a window during navigation. The candidate closes its HUD while navigation can be in flight, making that race a plausible explanation. The standalone reproduction does not establish the cause of every recorded HUD error or rule out an effect on visible feedback. [AGY analysis](../../out/phase-1/evidence/foreground-remaining-agy.md)
 
 ## Open validation and approval
 
 | Owner | Remaining criterion |
 |---|---|
-| Project owner and QA | Investigate the failed Orca write and repeat the packaged foreground test. Complete the Accessibility-denied and clipboard-only concurrency and format cases, and review the intermittent HUD load errors. |
+| Project owner and QA | Complete packaged application-level Accessibility-denied and clipboard-only review QA. Review the HUD load failure and its effect on feedback. Component-level evidence is recorded above. |
 | Project owner | Supply disposable provider credentials if live vendor CLI and hosted API tests are required. Current evidence covers CLI arguments, isolated stdin, timeout and output paths in the regression suite, and real local inference. |
-| Project owner | Provide the Socket CLI token with `full-scans:create` in `bmthang` so the authorized private scan can run, or explicitly accept the existing scan plus the refreshed npm audits for this gate. |
+| Project owner | Verify `full-scans:create` for the credential actually configured in Socket CLI for `bmthang` and resolve the creation denial, or explicitly accept the baseline Socket scan plus the refreshed npm audits for this gate. |
 | Project owner | Accept documented residuals and approve the Security Gate separately before any Phase 2 work. Signed distribution and update-feed approval require the project's signing identity and ownership. |
 
 ## Local artifact checksums
