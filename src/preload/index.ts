@@ -3,7 +3,8 @@ import { IPC } from '../shared/types';
 import type {
   AppConfig,
   CorrectionHistoryEntry,
-  DiffPreviewMode,
+  CorrectionPreview,
+  CLIProviderName,
   ErrorLogEntry,
   UsageStats,
   LocalModelInfo,
@@ -28,42 +29,14 @@ const api = {
   // ── CLI Status ──
   getCLIStatus: (): Promise<Record<string, { found: boolean; path: string | null }>> =>
     ipcRenderer.invoke(IPC.GET_CLI_STATUS),
-  getApiKey: (profile?: OpenAICompatiblePreset): Promise<string> =>
-    ipcRenderer.invoke(IPC.GET_API_KEY, profile),
+  hasApiKey: (profile: OpenAICompatiblePreset): Promise<boolean> =>
+    ipcRenderer.invoke(IPC.HAS_API_KEY, profile),
+  chooseCLIPath: (provider: CLIProviderName): Promise<string | null> =>
+    ipcRenderer.invoke(IPC.CHOOSE_CLI_PATH, provider),
   saveApiKey: (apiKey: string, profile?: OpenAICompatiblePreset): Promise<{ success: boolean; error?: string }> =>
     ipcRenderer.invoke(IPC.SAVE_API_KEY, apiKey, profile),
   getApiModels: (profile?: OpenAICompatiblePreset): Promise<{ success: boolean; models: string[]; error?: string }> =>
     ipcRenderer.invoke(IPC.GET_API_MODELS, profile),
-
-  // ── Correction ──
-  correctText: (
-    systemPrompt: string,
-    text: string,
-  ): Promise<{ success: boolean; text?: string; durationMs?: number; error?: any }> =>
-    ipcRenderer.invoke(IPC.CORRECT_TEXT, systemPrompt, text),
-
-  correctTextStreaming: (
-    systemPrompt: string,
-    text: string,
-  ): Promise<{ success: boolean; text?: string; durationMs?: number; error?: any }> =>
-    ipcRenderer.invoke(IPC.CORRECT_TEXT_STREAMING, systemPrompt, text),
-
-  // ── Streaming events ──
-  onStreamingChunk: (callback: (chunk: string) => void) => {
-    const listener = (_event: any, chunk: string) => callback(chunk);
-    ipcRenderer.on(IPC.STREAMING_CHUNK, listener);
-    return () => ipcRenderer.removeListener(IPC.STREAMING_CHUNK, listener);
-  },
-  onStreamingDone: (callback: (fullText: string) => void) => {
-    const listener = (_event: any, text: string) => callback(text);
-    ipcRenderer.on(IPC.STREAMING_DONE, listener);
-    return () => ipcRenderer.removeListener(IPC.STREAMING_DONE, listener);
-  },
-  onStreamingError: (callback: (error: any) => void) => {
-    const listener = (_event: any, error: any) => callback(error);
-    ipcRenderer.on(IPC.STREAMING_ERROR, listener);
-    return () => ipcRenderer.removeListener(IPC.STREAMING_ERROR, listener);
-  },
 
   // ── HUD events (from main → renderer) ──
   onHudShow: (callback: (message: string) => void) => {
@@ -85,17 +58,10 @@ const api = {
   exportHistory: (format: 'json' | 'csv'): Promise<{ success: boolean; path?: string }> =>
     ipcRenderer.invoke(IPC.EXPORT_HISTORY, format),
 
-  // ── Windows ──
-  openWindow: (type: WindowType): Promise<{ success: boolean }> =>
-    ipcRenderer.invoke(IPC.OPEN_WINDOW, type),
-
-  // ── Accept / Reject from preview ──
-  acceptCorrection: (text: string) =>
-    ipcRenderer.invoke(IPC.ACCEPT_CORRECTION, text),
-  rejectCorrection: () =>
-    ipcRenderer.invoke(IPC.REJECT_CORRECTION),
-  regenerateCorrection: () =>
-    ipcRenderer.invoke(IPC.REGENERATE_CORRECTION),
+  acceptCorrection: (id: string): Promise<{ success: boolean }> =>
+    ipcRenderer.invoke(IPC.ACCEPT_CORRECTION, id),
+  rejectCorrection: (id: string): Promise<{ success: boolean }> =>
+    ipcRenderer.invoke(IPC.REJECT_CORRECTION, id),
 
   // ── Local Model ──
   getLocalModelStatus: (): Promise<LocalModelInfo> =>
@@ -140,16 +106,10 @@ const api = {
     return () => ipcRenderer.removeListener(IPC.STARTUP_SETUP_STATUS, listener);
   },
 
-  // ── Preview original text (from main → renderer) ──
-  onSetPreviewOriginal: (callback: (text: string) => void) => {
-    const listener = (_event: any, text: string) => callback(text);
-    ipcRenderer.on(IPC.SET_PREVIEW_ORIGINAL, listener);
-    return () => ipcRenderer.removeListener(IPC.SET_PREVIEW_ORIGINAL, listener);
-  },
-  onSetPreviewConfig: (callback: (config: { autoPasteDelaySeconds: number; diffPreviewMode: DiffPreviewMode; passivePreviewSeconds: number }) => void) => {
-    const listener = (_event: any, config: { autoPasteDelaySeconds: number; diffPreviewMode: DiffPreviewMode; passivePreviewSeconds: number }) => callback(config);
-    ipcRenderer.on(IPC.SET_PREVIEW_CONFIG, listener);
-    return () => ipcRenderer.removeListener(IPC.SET_PREVIEW_CONFIG, listener);
+  onShowCorrection: (callback: (preview: CorrectionPreview) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, preview: CorrectionPreview) => callback(preview);
+    ipcRenderer.on(IPC.SHOW_CORRECTION, listener);
+    return () => { ipcRenderer.removeListener(IPC.SHOW_CORRECTION, listener); };
   },
   previewReady: () => ipcRenderer.send(IPC.PREVIEW_READY),
 
@@ -193,12 +153,12 @@ const api = {
     ipcRenderer.invoke(IPC.CORRECT_INLINE, text),
 
   // ── Explain Diff (for "Why?" tooltips) ──
-  explainDiff: (original: string, corrected: string): Promise<{ success: boolean; explanation?: string }> =>
-    ipcRenderer.invoke(IPC.EXPLAIN_DIFF, original, corrected),
+  explainDiff: (id: string, original: string, corrected: string): Promise<{ success: boolean; explanation?: string }> =>
+    ipcRenderer.invoke(IPC.EXPLAIN_DIFF, id, original, corrected),
 
   // ── Re-Correct (re-run correction on text from history) ──
-  reCorrect: (text: string): Promise<{ success: boolean; text?: string; durationMs?: number; error?: string }> =>
-    ipcRenderer.invoke(IPC.RE_CORRECT, text),
+  reCorrect: (id: string): Promise<{ success: boolean; text?: string; durationMs?: number; error?: string }> =>
+    ipcRenderer.invoke(IPC.RE_CORRECT, id),
 
   // ── Dismiss Suggestion (rejection learning) ──
   dismissSuggestion: (index: number): Promise<{ success: boolean }> =>

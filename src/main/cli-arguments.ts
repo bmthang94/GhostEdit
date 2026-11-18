@@ -10,12 +10,11 @@ import { CLI_PROVIDERS } from '../shared/constants';
  */
 export function buildCLIArguments(
   provider: CLIProviderName,
-  prompt: string,
   model?: string,
 ): string[] {
   switch (provider) {
     case 'claude': {
-      const args = ['-p', prompt, '--setting-sources', 'user', '--tools', ''];
+      const args = ['-p', '--setting-sources', '', '--strict-mcp-config', '--tools', '', '--no-session-persistence'];
       if (model) args.push('--model', model);
       return args;
     }
@@ -23,15 +22,22 @@ export function buildCLIArguments(
       const args = [
         'exec',
         '--skip-git-repo-check',
+        '--ignore-user-config',
+        '--ephemeral',
+        '--disable', 'shell_tool',
+        '--disable', 'plugins',
+        '--disable', 'apps',
+        '--disable', 'multi_agent_v2',
         '--sandbox', 'read-only',
         '-c', "model_reasoning_effort='low'",
+        '-c', 'web_search=\"disabled\"',
       ];
       if (model) args.push('--model', model);
-      args.push(prompt);
+      args.push('-');
       return args;
     }
     case 'gemini': {
-      const args = ['--prompt', prompt, '--output-format', 'text'];
+      const args = ['--output-format', 'text', '--approval-mode', 'default', '--sandbox', '--extensions', 'none', '--allowed-mcp-server-names', 'ghostedit-no-mcp-servers'];
       if (model) args.push('--model', model);
       return args;
     }
@@ -73,7 +79,7 @@ export function cliSearchPaths(provider: CLIProviderName): string[] {
   const pathEnv = process.env.PATH || '';
   const separator = process.platform === 'win32' ? ';' : ':';
   for (const dir of pathEnv.split(separator)) {
-    if (!dir) continue;
+    if (!path.isAbsolute(dir)) continue;
     const ext = process.platform === 'win32' ? '.cmd' : '';
     const candidate = path.join(dir, `${executable}${ext}`);
     if (!paths.includes(candidate)) {
@@ -92,21 +98,23 @@ export function resolveCLIPath(
   provider: CLIProviderName,
   customPath?: string,
 ): string | null {
-  // Prefer user-configured custom path
-  if (customPath && fs.existsSync(customPath)) {
-    return customPath;
-  }
-
-  for (const candidate of cliSearchPaths(provider)) {
+  const executable = CLI_PROVIDERS[provider].executableName;
+  const candidates = customPath ? [customPath] : cliSearchPaths(provider);
+  for (const candidate of candidates) {
+    if (!path.isAbsolute(candidate)) continue;
+    const filename = path.basename(candidate).toLowerCase();
+    const names = process.platform === 'win32'
+      ? [`${executable}.exe`, `${executable}.cmd`]
+      : [executable];
+    if (!names.includes(filename)) continue;
     try {
-      if (fs.existsSync(candidate)) {
-        return candidate;
-      }
+      if (!fs.statSync(candidate).isFile()) continue;
+      fs.accessSync(candidate, fs.constants.X_OK);
+      return candidate;
     } catch {
-      // permission error, skip
+      // Try the next trusted search location.
     }
   }
-
   return null;
 }
 
@@ -131,8 +139,8 @@ export function buildRuntimePath(): string {
     );
   }
 
-  const existing = process.env.PATH || '';
-  return [...extra, existing].join(separator);
+  const existing = (process.env.PATH || '').split(separator).filter((dir) => path.isAbsolute(dir));
+  return [...extra, ...existing].join(separator);
 }
 
 /**

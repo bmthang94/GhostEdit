@@ -6,6 +6,8 @@ import { MakerSquirrel } from '@electron-forge/maker-squirrel';
 import { MakerZIP } from '@electron-forge/maker-zip';
 import { MakerDMG } from '@electron-forge/maker-dmg';
 import { MakerDeb } from '@electron-forge/maker-deb';
+import { FuseV1Options, FuseVersion } from '@electron/fuses';
+import { FusesPlugin } from '@electron-forge/plugin-fuses';
 import { VitePlugin } from '@electron-forge/plugin-vite';
 
 // Native/external modules that Vite externalizes and must ship in node_modules.
@@ -102,9 +104,18 @@ function collectExternalPackages(sourceModules: string): Set<string> {
   return collected;
 }
 
+const selectionBinary = path.join(__dirname, 'resources', 'bin', 'selection', 'ghostedit-selection.node');
+function buildMacSelection(arch: string): void {
+  execFileSync(process.execPath, [path.join(__dirname, 'scripts', 'build-selection.mjs'), arch], { stdio: 'inherit' });
+}
+
 const config: ForgeConfig = {
   hooks: {
+    preStart: async () => {
+      if (isMacOSHost) buildMacSelection(process.arch);
+    },
     prePackage: async (forgeConfig, platform, arch) => {
+      if (platform === 'darwin') buildMacSelection(arch);
       execFileSync(process.execPath, [
         path.join(__dirname, 'scripts', 'download-llama-server.mjs'),
         '--platform',
@@ -114,10 +125,15 @@ const config: ForgeConfig = {
       ], { stdio: 'inherit' });
       forgeConfig.packagerConfig.extraResource = [
         ...ICON_EXTRA_RESOURCES,
+        ...(platform === 'darwin' ? [selectionBinary] : []),
         path.join(__dirname, 'resources', 'bin', `${platform}-${arch}`),
       ];
     },
-    packageAfterCopy: async (_config, buildPath) => {
+    packageAfterCopy: async (_config, buildPath, _electronVersion, platform, arch) => {
+      fs.copyFileSync(
+        path.join(__dirname, 'resources', 'bin', `${platform}-${arch}`, '.llama-server-runtime.json'),
+        path.join(buildPath, '.vite', 'build', 'llama-runtime-integrity.json'),
+      );
       const sourceModules = path.join(__dirname, 'node_modules');
       const targetModules = path.join(buildPath, 'node_modules');
       const packages = collectExternalPackages(sourceModules);
@@ -127,7 +143,11 @@ const config: ForgeConfig = {
         const dest = path.join(targetModules, pkg);
         if (!fs.existsSync(src)) continue;
         fs.mkdirSync(path.dirname(dest), { recursive: true });
-        fs.cpSync(src, dest, { recursive: true });
+        fs.cpSync(src, dest, {
+          recursive: true,
+          verbatimSymlinks: true,
+          filter: (source) => path.basename(source) !== '.bin',
+        });
       }
       console.log(`[forge hook] Copied ${packages.size} external packages to build`);
 
@@ -138,11 +158,20 @@ const config: ForgeConfig = {
     executableName: 'ghostedit',
     icon: './assets/icon',
     appBundleId: 'com.ghostedit.electron',
+    ...(isMacOSHost ? {
+      osxSign: {
+        identity: '-',
+        identityValidation: false,
+        optionsForFile: () => ({ hardenedRuntime: false }),
+        ignore: (file: string) => /\/Resources\/darwin-(arm64|x64)\//.test(file),
+      },
+    } : {}),
     asar: {
       unpack: '{**/*.node,**/*.dylib,**/*.so,**/*.so.*,**/*.dll}',
     },
     extraResource: ICON_EXTRA_RESOURCES,
     extendInfo: {
+      LSMinimumSystemVersion: '13.3',
       LSUIElement: true, // Hide from dock on macOS
     },
   },
@@ -170,6 +199,16 @@ const config: ForgeConfig = {
     }, ['linux']),
   ],
   plugins: [
+    new FusesPlugin({
+      version: FuseVersion.V1,
+      [FuseV1Options.RunAsNode]: false,
+      [FuseV1Options.EnableCookieEncryption]: true,
+      [FuseV1Options.EnableNodeOptionsEnvironmentVariable]: false,
+      [FuseV1Options.EnableNodeCliInspectArguments]: false,
+      [FuseV1Options.EnableEmbeddedAsarIntegrityValidation]: true,
+      [FuseV1Options.OnlyLoadAppFromAsar]: true,
+      [FuseV1Options.GrantFileProtocolExtraPrivileges]: false,
+    }),
     new VitePlugin({
       build: [
         {

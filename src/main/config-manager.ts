@@ -16,6 +16,8 @@ import {
   CLI_PROVIDERS,
 } from '../shared/constants';
 
+import { safeCorrectionSettings } from './config-validation';
+
 class ConfigManager {
   private configDir: string;
   private configPath: string;
@@ -33,7 +35,7 @@ class ConfigManager {
   /** Ensure ~/.ghostedit/ directory and default files exist */
   ensureDefaults(): void {
     if (!fs.existsSync(this.configDir)) {
-      fs.mkdirSync(this.configDir, { recursive: true });
+      fs.mkdirSync(this.configDir, { recursive: true, mode: 0o700 });
     }
     if (!fs.existsSync(this.configPath)) {
       this.writeConfigFile(DEFAULT_CONFIG);
@@ -139,8 +141,8 @@ class ConfigManager {
         apiBaseUrl: selectedApiProfile.baseUrl,
         apiModel: selectedApiProfile.model,
       };
-      this.cachedConfig = config;
-      return { ...config };
+      this.cachedConfig = safeCorrectionSettings(config);
+      return { ...this.cachedConfig };
     } catch {
       this.cachedConfig = { ...DEFAULT_CONFIG };
       return { ...DEFAULT_CONFIG };
@@ -150,9 +152,9 @@ class ConfigManager {
   /** Write config JSON to disk (no recursion guard needed) */
   private writeConfigFile(config: AppConfig): void {
     if (!fs.existsSync(this.configDir)) {
-      fs.mkdirSync(this.configDir, { recursive: true });
+      fs.mkdirSync(this.configDir, { recursive: true, mode: 0o700 });
     }
-    fs.writeFileSync(this.configPath, JSON.stringify(config, null, 2), 'utf-8');
+    fs.writeFileSync(this.configPath, JSON.stringify(config, null, 2), { encoding: 'utf8', mode: 0o600 });
   }
 
   /** Save config to disk */
@@ -187,7 +189,7 @@ class ConfigManager {
   /** Save custom system prompt to prompt.txt */
   saveSystemPrompt(prompt: string): void {
     if (!fs.existsSync(this.configDir)) {
-      fs.mkdirSync(this.configDir, { recursive: true });
+      fs.mkdirSync(this.configDir, { recursive: true, mode: 0o700 });
     }
     fs.writeFileSync(this.promptPath, prompt, 'utf-8');
   }
@@ -205,7 +207,7 @@ class ConfigManager {
   /** Save personal dictionary words */
   savePersonalDictionary(words: string[]): void {
     if (!fs.existsSync(this.configDir)) {
-      fs.mkdirSync(this.configDir, { recursive: true });
+      fs.mkdirSync(this.configDir, { recursive: true, mode: 0o700 });
     }
     fs.writeFileSync(this.personalDictionaryPath, words.join('\n'), 'utf-8');
   }

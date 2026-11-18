@@ -63,26 +63,31 @@ const TARGETS = {
 
 const target = TARGETS[targetKey];
 const targetDir = path.join(rootDir, 'resources', 'bin', targetKey);
-const targetBinary = path.join(targetDir, target?.binaryName ?? 'llama-server');
-const manifestPath = path.join(targetDir, '.llama-server-runtime.json');
-
-function readManifest() {
-  try {
-    return JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-  } catch {
-    return null;
-  }
-}
+const manifestName = '.llama-server-runtime.json';
 
 async function downloadAsset(url, destination, expectedDigest) {
-  const response = await fetch(url, { headers: { 'User-Agent': 'GhostEdit-build' } });
-  if (!response.ok || !response.body) throw new Error(`Archive download failed (${response.status})`);
+  let response;
+  const signal = AbortSignal.timeout(180000);
+  for (let hops = 0; hops < 5; hops++) {
+    const destinationUrl = new URL(url);
+    if (destinationUrl.protocol !== 'https:' || destinationUrl.port ||
+        !['github.com', 'release-assets.githubusercontent.com', 'objects.githubusercontent.com'].includes(destinationUrl.hostname) ||
+        destinationUrl.username || destinationUrl.password) throw new Error('Unexpected llama.cpp download host');
+    response = await fetch(url, { signal, redirect: 'manual', headers: { 'User-Agent': 'GhostEdit-build' } });
+    if (![301, 302, 303, 307, 308].includes(response.status)) break;
+    const location = response.headers.get('location');
+    if (!location) throw new Error('Missing llama.cpp redirect destination');
+    await response.body?.cancel();
+    url = new URL(location, destinationUrl).href;
+  }
+  if (!response?.ok || !response.body) throw new Error('Archive download failed');
   const totalBytes = Number(response.headers.get('content-length')) || 0;
   let downloadedBytes = 0;
   let lastPercent = -1;
   const progressStream = new Transform({
     transform(chunk, _encoding, callback) {
       downloadedBytes += chunk.length;
+      if (downloadedBytes > 512 * 1024 * 1024) return callback(new Error('llama.cpp archive exceeded size limit'));
       if (totalBytes) {
         const percent = Math.floor((downloadedBytes / totalBytes) * 100);
         if (percent !== lastPercent) {
@@ -97,7 +102,7 @@ async function downloadAsset(url, destination, expectedDigest) {
       callback();
     },
   });
-  await pipeline(Readable.fromWeb(response.body), progressStream, fs.createWriteStream(destination));
+  await pipeline(Readable.fromWeb(response.body), progressStream, fs.createWriteStream(destination), { signal });
 
   if (expectedDigest?.startsWith('sha256:')) {
     const actual = createHash('sha256').update(fs.readFileSync(destination)).digest('hex');
@@ -122,16 +127,6 @@ function isSafeArchivePath(entry) {
 async function main() {
   if (!target) {
     throw new Error(`No llama.cpp CPU server archive is configured for ${targetKey}`);
-  }
-
-  if (
-    fs.existsSync(targetBinary) &&
-    readManifest()?.tag === RELEASE_TAG &&
-    process.env.FORCE_LLAMA_SERVER_DOWNLOAD !== '1' &&
-    !dryRun
-  ) {
-    console.log(`llama-server ${RELEASE_TAG} already prepared: ${targetBinary}`);
-    return;
   }
 
   const assetName = target.assetName(RELEASE_TAG);
@@ -160,39 +155,44 @@ async function main() {
     }
 
     if (isZip && process.platform !== 'win32') {
-      execFileSync('unzip', ['-q', archivePath, '-d', extractedDir], { stdio: 'inherit' });
+      execFileSync('unzip', ['-q', archivePath, '-d', extractedDir], { stdio: 'inherit', timeout: 60000 });
     } else {
       const extractionArgs = isZip
         ? ['-xf', archivePath, '-C', extractedDir]
         : ['-xzf', archivePath, '-C', extractedDir];
-      execFileSync('tar', extractionArgs, { stdio: 'inherit' });
+      execFileSync('tar', extractionArgs, { stdio: 'inherit', timeout: 60000 });
     }
 
     const extractedFiles = listFiles(extractedDir);
     const binary = extractedFiles.find((file) => path.basename(file) === target.binaryName);
     if (!binary) throw new Error(`${target.binaryName} was not present in the downloaded release archive`);
 
-    fs.mkdirSync(targetDir, { recursive: true });
-    const stagedBinary = `${targetBinary}.partial`;
-    fs.copyFileSync(binary, stagedBinary);
-    if (targetPlatform !== 'win32') fs.chmodSync(stagedBinary, 0o755);
-    fs.copyFileSync(stagedBinary, targetBinary);
-    fs.unlinkSync(stagedBinary);
-
-    for (const file of extractedFiles.filter((entry) => target.patterns.test(path.basename(entry)))) {
-      const destination = path.join(targetDir, path.basename(file));
-      const stagedLibrary = `${destination}.partial`;
-      fs.copyFileSync(file, stagedLibrary);
-      fs.copyFileSync(stagedLibrary, destination);
-      fs.unlinkSync(stagedLibrary);
+    fs.mkdirSync(path.dirname(targetDir), { recursive: true });
+    const stageDir = fs.mkdtempSync(path.join(path.dirname(targetDir), '.llama-stage-'));
+    try {
+      const hashes = {};
+      const files = [binary, ...extractedFiles.filter((file) => target.patterns.test(path.basename(file)))];
+      for (const file of files) {
+        const realFile = fs.realpathSync(file);
+        if (!realFile.startsWith(fs.realpathSync(extractedDir) + path.sep) || !fs.statSync(realFile).isFile()) {
+          throw new Error('llama.cpp archive contains a file outside the extraction directory');
+        }
+        const name = path.basename(file);
+        if (Object.hasOwn(hashes, name)) throw new Error('Duplicate llama.cpp runtime file');
+        const destination = path.join(stageDir, name);
+        fs.copyFileSync(realFile, destination);
+        if (file === binary && targetPlatform !== 'win32') fs.chmodSync(destination, 0o755);
+        const content = fs.readFileSync(destination);
+        hashes[name] = { bytes: content.length, sha256: createHash('sha256').update(content).digest('hex') };
+      }
+      fs.writeFileSync(path.join(stageDir, manifestName), JSON.stringify({
+        platform: targetPlatform, arch: targetArch, tag: RELEASE_TAG, asset: assetName, hashes,
+      }, null, 2));
+      fs.rmSync(targetDir, { recursive: true, force: true });
+      fs.renameSync(stageDir, targetDir);
+    } finally {
+      fs.rmSync(stageDir, { recursive: true, force: true });
     }
-
-    fs.writeFileSync(manifestPath, JSON.stringify({
-      platform: targetPlatform,
-      arch: targetArch,
-      tag: RELEASE_TAG,
-      asset: assetName,
-    }, null, 2));
 
     console.log(`Installed llama-server and bundled native libraries in ${targetDir}`);
   } finally {

@@ -84,7 +84,7 @@ export default function History() {
     setReCorrectLoading(true);
     setReCorrectResult(null);
     try {
-      const result = await window.ghostedit.reCorrect(selected.originalText);
+      const result = await window.ghostedit.reCorrect(selected.id);
       if (result.success && result.text) {
         setReCorrectResult(result.text);
       }

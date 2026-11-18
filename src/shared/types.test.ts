@@ -70,7 +70,7 @@ describe('LocalModelInfo type', () => {
 
 describe('IPC channels', () => {
   it('includes SET_PREVIEW_ORIGINAL channel', () => {
-    expect(IPC.SET_PREVIEW_ORIGINAL).toBe('set-preview-original');
+    expect(IPC.SHOW_CORRECTION).toBe('show-correction');
   });
 
   it('includes inference IPC channels', () => {

@@ -1,7 +1,7 @@
 import React, { useEffect, useState, useMemo } from 'react';
 import DiffMatchPatch from 'diff-match-patch';
 import DiffView from '../components/DiffView';
-import type { DiffSegment, DiffPreviewMode } from '../../shared/types';
+import type { CorrectionPreview, DiffSegment } from '../../shared/types';
 
 /**
  * Interactive diff preview overlay.
@@ -22,101 +22,26 @@ function computeDiff(original: string, corrected: string): DiffSegment[] {
 }
 
 export default function StreamingPreview() {
-  const [original, setOriginal] = useState('');
-  const [corrected, setCorrected] = useState('');
-  const [autoPasteDelay, setAutoPasteDelay] = useState(0);
-  const [countdown, setCountdown] = useState<number | null>(null);
-  const [previewMode, setPreviewMode] = useState<DiffPreviewMode>('interactive');
-  const [passiveCountdown, setPassiveCountdown] = useState<number | null>(null);
+  const [preview, setPreview] = useState<CorrectionPreview>();
+  const [decisionError, setDecisionError] = useState(false);
+  const { id, original = '', corrected = '', copy } = preview ?? {};
 
   useEffect(() => {
-    const offOriginal = window.ghostedit.onSetPreviewOriginal((text) => {
-      setOriginal(text);
-    });
-
-    const offDone = window.ghostedit.onStreamingDone((text) => {
-      setCorrected(text);
-    });
-
-    const offConfig = window.ghostedit.onSetPreviewConfig((cfg) => {
-      setAutoPasteDelay(cfg.autoPasteDelaySeconds);
-      setPreviewMode(cfg.diffPreviewMode);
-      if (cfg.diffPreviewMode === 'passive' && cfg.passivePreviewSeconds > 0) {
-        setPassiveCountdown(cfg.passivePreviewSeconds);
-      }
-    });
+    const unsubscribe = window.ghostedit.onShowCorrection(setPreview);
     window.ghostedit.previewReady();
-
-    return () => {
-      offOriginal();
-      offDone();
-      offConfig();
-    };
+    return unsubscribe;
   }, []);
 
-  // Start countdown when corrected text arrives and autoPasteDelay > 0 (interactive mode)
-  useEffect(() => {
-    if (previewMode !== 'interactive' || !corrected || autoPasteDelay <= 0) return;
-    setCountdown(autoPasteDelay);
-    const interval = setInterval(() => {
-      setCountdown((prev) => {
-        if (prev === null || prev <= 1) {
-          clearInterval(interval);
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-    return () => clearInterval(interval);
-  }, [corrected, autoPasteDelay, previewMode]);
-
-  // Passive countdown (visual only — main process handles the actual close)
-  useEffect(() => {
-    if (previewMode !== 'passive' || passiveCountdown === null || passiveCountdown <= 0) return;
-    const interval = setInterval(() => {
-      setPassiveCountdown((prev) => {
-        if (prev === null || prev <= 1) {
-          clearInterval(interval);
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-    return () => clearInterval(interval);
-  }, [previewMode, passiveCountdown]);
-
-  // Auto-accept when countdown reaches 0
-  useEffect(() => {
-    if (countdown === 0) {
-      handleAccept();
+  const decide = async (accept: boolean) => {
+    if (!id) return;
+    try {
+      const result = await (accept
+        ? window.ghostedit.acceptCorrection(id)
+        : window.ghostedit.rejectCorrection(id));
+      setDecisionError(!result.success);
+    } catch {
+      setDecisionError(true);
     }
-  }, [countdown]);
-
-  // Esc to reject, Enter to accept (interactive mode only)
-  useEffect(() => {
-    if (previewMode !== 'interactive') return;
-    const handler = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        handleReject();
-      }
-      if (e.key === 'Enter') {
-        handleAccept();
-      }
-    };
-    window.addEventListener('keydown', handler);
-    return () => window.removeEventListener('keydown', handler);
-  }, [corrected, previewMode]);
-
-  const handleAccept = async () => {
-    if (!corrected) return;
-    await window.ghostedit.acceptCorrection(corrected);
-    window.close();
-  };
-
-  const handleReject = async () => {
-    setCountdown(null);
-    await window.ghostedit.rejectCorrection();
-    window.close();
   };
 
   const segments = useMemo(
@@ -127,27 +52,11 @@ export default function StreamingPreview() {
   const additions = segments.filter((s) => s.kind === 'insertion').length;
   const deletions = segments.filter((s) => s.kind === 'deletion').length;
 
-  const isPassive = previewMode === 'passive';
-
   return (
-    <div className={`flex flex-col h-screen backdrop-blur-2xl bg-black/65 border border-white/[0.08] rounded-xl overflow-hidden text-white/90${isPassive ? ' pointer-events-none' : ''}`}>
+    <div className="flex flex-col h-screen backdrop-blur-2xl bg-black/65 border border-white/[0.08] rounded-xl overflow-hidden text-white/90" onKeyDown={(event) => { if (event.key === 'Escape') void decide(false); }}>
       {/* Title bar */}
       <div className="h-10 flex items-center justify-between px-4 border-b border-white/[0.08] shrink-0">
-        <span className="text-sm font-medium text-white/70">
-          {isPassive ? 'Correction Applied' : 'Review Correction'}
-        </span>
-        <div className="flex items-center gap-3 text-xs text-white/40">
-          {isPassive ? (
-            passiveCountdown !== null && passiveCountdown > 0 && (
-              <span>Closing in {passiveCountdown}s</span>
-            )
-          ) : (
-            <>
-              <span>Enter to accept</span>
-              <span>Esc to reject</span>
-            </>
-          )}
-        </div>
+        <span className="text-sm font-medium text-white/70">Review Correction</span>
       </div>
 
       {/* Status bar */}
@@ -156,15 +65,6 @@ export default function StreamingPreview() {
           <span>
             {additions} addition{additions !== 1 ? 's' : ''}, {deletions} deletion
             {deletions !== 1 ? 's' : ''}
-            {isPassive ? (
-              passiveCountdown !== null && passiveCountdown > 0 && (
-                <span className="ml-2 text-green-400">— Applied — closing in {passiveCountdown}s</span>
-              )
-            ) : (
-              countdown !== null && countdown > 0 && (
-                <span className="ml-2 text-blue-400">— Auto-applying in {countdown}s</span>
-              )
-            )}
           </span>
         ) : (
           <div className="flex items-center gap-2">
@@ -187,7 +87,7 @@ export default function StreamingPreview() {
         <div className="w-1/2 overflow-y-auto p-4">
           <h3 className="text-xs font-medium text-white/40 uppercase mb-2">Corrected</h3>
           {segments.length > 0 ? (
-            <DiffView segments={segments} side="corrected" />
+            <DiffView segments={segments} side="corrected" correctionId={id} />
           ) : (
             <p className="text-sm text-white/40 whitespace-pre-wrap">
               {corrected || 'Waiting...'}
@@ -196,20 +96,20 @@ export default function StreamingPreview() {
         </div>
       </div>
 
-      {/* Action buttons (interactive mode only) */}
-      {corrected && !isPassive && (
+      {decisionError && <p role="alert" className="px-4 text-sm text-red-400">The decision could not be recorded. Close the preview and select the text again.</p>}
+      {id && (
         <div className="flex items-center justify-end gap-3 px-4 py-3 border-t border-white/[0.08] shrink-0">
           <button
-            onClick={handleReject}
+            onClick={() => void decide(false)}
             className="px-4 py-1.5 rounded-lg bg-white/10 text-white/70 text-[13px] font-medium hover:bg-white/15 transition-colors"
           >
             Reject
           </button>
           <button
-            onClick={handleAccept}
+            onClick={() => void decide(true)}
             className="px-4 py-1.5 rounded-lg bg-blue-500 text-white text-[13px] font-medium hover:bg-blue-400 transition-colors"
           >
-            {countdown !== null && countdown > 0 ? `Accept (${countdown}s)` : 'Accept'}
+            {copy ? 'Copy Correction' : 'Accept'}
           </button>
         </div>
       )}

@@ -1,3 +1,4 @@
+import { apiOrigin } from './api-origin';
 import type { AppConfig, CorrectionResult, OpenAICompatiblePreset } from '../shared/types';
 
 function getEndpoint(baseUrl: string): string {
@@ -47,7 +48,9 @@ function getNativeHeaders(preset: NativeApiPreset, apiKey: string): Record<strin
   if (preset === 'claude') {
     headers['x-api-key'] = apiKey.trim();
     headers['anthropic-version'] = '2023-06-01';
-  } else if (preset !== 'gemini') {
+  } else if (preset === 'gemini') {
+    headers['x-goog-api-key'] = apiKey.trim();
+  } else {
     headers.Authorization = `Bearer ${apiKey.trim()}`;
   }
   return headers;
@@ -73,11 +76,6 @@ function getNativeRequestBody(preset: NativeApiPreset, systemPrompt: string, tex
   };
 }
 
-function nativeApiKeyUrl(url: string, preset: NativeApiPreset, apiKey: string): string {
-  if (preset !== 'gemini' || !apiKey.trim()) return url;
-  return `${url}${url.includes('?') ? '&' : '?'}key=${encodeURIComponent(apiKey.trim())}`;
-}
-
 function extractNativeText(preset: NativeApiPreset, payload: any): string | undefined {
   if (preset === 'claude') {
     return payload.content?.filter((part: any) => part.type === 'text').map((part: any) => part.text).join('');
@@ -94,28 +92,70 @@ function extractNativeStreamText(preset: NativeApiPreset, payload: any): string 
   return payload.candidates?.[0]?.content?.parts?.map((part: any) => part.text ?? '').join('');
 }
 
-async function getErrorMessage(response: Response): Promise<string> {
-  const body = await response.text().catch(() => '');
-  try {
-    const parsed = JSON.parse(body);
-    const errorCode = parsed.code ?? parsed.error?.code ?? parsed.detail?.code ?? parsed.detail?.error?.code;
-    if (errorCode === 'conversation_deleted') {
-      return 'The configured ChatGPT bridge is still using a deleted conversation. Reset its saved conversation or start a new bridge session, then retry.';
+const maxResponseBytes = 1024 * 1024;
+
+async function readJson<T>(response: Response): Promise<T> {
+  const reader = response.body?.getReader();
+  if (!reader) throw new Error('The API did not return a JSON body.');
+  const decoder = new TextDecoder();
+  let data = '';
+  let bytes = 0;
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    bytes += value.byteLength;
+    if (bytes > maxResponseBytes) {
+      await reader.cancel();
+      throw new Error('The API response exceeded the size limit.');
     }
-    return parsed.error?.message || body || response.statusText;
+    data += decoder.decode(value, { stream: true });
+  }
+  try {
+    return JSON.parse(data + decoder.decode()) as T;
   } catch {
-    return body || response.statusText;
+    throw new Error('The API returned invalid JSON.');
   }
 }
 
-export async function listOpenAICompatibleModels(baseUrl: string, apiKey: string): Promise<string[]> {
-  const response = await fetch(getModelsEndpoint(baseUrl), {
+function parseStreamEvent(data: string): unknown {
+  try {
+    return JSON.parse(data);
+  } catch {
+    throw new Error('The API returned invalid streaming JSON.');
+  }
+}
+
+async function getErrorMessage(response: Response): Promise<string> {
+  const parsed = await readJson<any>(response).catch(() => null);
+  const errorCode = parsed?.code ?? parsed?.error?.code ?? parsed?.detail?.code ?? parsed?.detail?.error?.code;
+  if (errorCode === 'conversation_deleted') {
+    return 'The configured ChatGPT bridge is still using a deleted conversation. Reset its saved conversation or start a new bridge session, then retry.';
+  }
+  return 'The provider rejected the request.';
+}
+
+function checkedBaseUrl(baseUrl: string, profile: OpenAICompatiblePreset): string {
+  apiOrigin(baseUrl, profile);
+  return new URL(baseUrl).href;
+}
+
+async function request(url: string, options: RequestInit): Promise<Response> {
+  try {
+    return await fetch(url, { ...options, redirect: 'error' });
+  } catch {
+    throw new Error('Could not reach the API. Check the endpoint, redirect policy and timeout.');
+  }
+}
+
+export async function listOpenAICompatibleModels(baseUrl: string, apiKey: string, profile: OpenAICompatiblePreset = 'custom'): Promise<string[]> {
+  const response = await request(getModelsEndpoint(checkedBaseUrl(baseUrl, profile)), {
+    signal: AbortSignal.timeout(30000),
     headers: getHeaders(apiKey),
   });
   if (!response.ok) {
     throw new Error(`Could not load models (${response.status}): ${await getErrorMessage(response)}`);
   }
-  const payload = await response.json() as { data?: Array<{ id?: unknown }> };
+  const payload = await readJson<{ data?: Array<{ id?: unknown }> }>(response);
   const models = (payload.data ?? [])
     .map((model) => typeof model.id === 'string' ? model.id.trim() : '')
     .filter(Boolean);
@@ -124,16 +164,14 @@ export async function listOpenAICompatibleModels(baseUrl: string, apiKey: string
 }
 
 export async function listApiModels(baseUrl: string, apiKey: string, preset: OpenAICompatiblePreset): Promise<string[]> {
-  if (preset !== 'claude' && preset !== 'gemini') return listOpenAICompatibleModels(baseUrl, apiKey);
-  const normalized = baseUrl.trim().replace(/\/+$/, '');
-  if (!normalized) throw new Error('API base URL is required');
-  const url = preset === 'claude' ? `${normalized}/models` : `${normalized}/models`;
-  const requestUrl = preset === 'gemini' && apiKey.trim()
-    ? `${url}?key=${encodeURIComponent(apiKey.trim())}`
-    : url;
-  const response = await fetch(requestUrl, { headers: getNativeHeaders(preset, apiKey) });
+  if (preset !== 'claude' && preset !== 'gemini') return listOpenAICompatibleModels(baseUrl, apiKey, preset);
+  const url = checkedBaseUrl(baseUrl, preset).replace(/\/+$/, '') + '/models';
+  const response = await request(url, {
+    headers: getNativeHeaders(preset, apiKey),
+    signal: AbortSignal.timeout(30000),
+  });
   if (!response.ok) throw new Error(`Could not load models (${response.status}): ${await getErrorMessage(response)}`);
-  const payload = await response.json() as { data?: Array<{ id?: unknown }>; models?: Array<{ name?: unknown }> };
+  const payload = await readJson<{ data?: Array<{ id?: unknown }>; models?: Array<{ name?: unknown }> }>(response);
   const models = preset === 'claude'
     ? (payload.data ?? []).map((model) => typeof model.id === 'string' ? model.id.trim() : '')
     : (payload.models ?? []).map((model) => typeof model.name === 'string' ? model.name.replace(/^models\//, '').trim() : '');
@@ -160,26 +198,26 @@ export async function correctTextOpenAICompatible(
   const started = Date.now();
   try {
     if (config.apiPreset === 'claude' || config.apiPreset === 'codex' || config.apiPreset === 'gemini') {
-      const url = getNativeEndpoint(config.apiBaseUrl, config.apiPreset, config.apiModel, false);
-      const response = await fetch(nativeApiKeyUrl(url, config.apiPreset, apiKey), {
+      const url = getNativeEndpoint(checkedBaseUrl(config.apiBaseUrl, config.apiPreset), config.apiPreset, config.apiModel, false);
+      const response = await request(url, {
         method: 'POST',
         headers: getNativeHeaders(config.apiPreset, apiKey),
         body: JSON.stringify(getNativeRequestBody(config.apiPreset, systemPrompt, text, config.apiModel, false)),
         signal: controller.signal,
       });
       if (!response.ok) throw new Error(`API request failed (${response.status}): ${await getErrorMessage(response)}`);
-      const corrected = extractNativeText(config.apiPreset, await response.json())?.trim();
+      const corrected = extractNativeText(config.apiPreset, await readJson(response))?.trim();
       if (!corrected) throw new Error('API returned an empty response');
       return { text: corrected, durationMs: Date.now() - started };
     }
-    const response = await fetch(getEndpoint(config.apiBaseUrl), {
+    const response = await request(getEndpoint(checkedBaseUrl(config.apiBaseUrl, config.apiPreset)), {
       method: 'POST',
       headers: getHeaders(apiKey),
       body: JSON.stringify(getRequestBody(systemPrompt, text, config.apiModel, false)),
       signal: controller.signal,
     });
     if (!response.ok) throw new Error(`API request failed (${response.status}): ${await getErrorMessage(response)}`);
-    const payload = await response.json() as { choices?: Array<{ message?: { content?: string } }> };
+    const payload = await readJson<{ choices?: Array<{ message?: { content?: string } }> }>(response);
     const corrected = payload.choices?.[0]?.message?.content?.trim();
     if (!corrected) throw new Error('API returned an empty response');
     return { text: corrected, durationMs: Date.now() - started };
@@ -200,8 +238,8 @@ export async function correctTextOpenAICompatibleStreaming(
   const started = Date.now();
   try {
     if (config.apiPreset === 'claude' || config.apiPreset === 'codex' || config.apiPreset === 'gemini') {
-      const url = getNativeEndpoint(config.apiBaseUrl, config.apiPreset, config.apiModel, true);
-      const response = await fetch(nativeApiKeyUrl(url, config.apiPreset, apiKey), {
+      const url = getNativeEndpoint(checkedBaseUrl(config.apiBaseUrl, config.apiPreset), config.apiPreset, config.apiModel, true);
+      const response = await request(url, {
         method: 'POST',
         headers: { ...getNativeHeaders(config.apiPreset, apiKey), Accept: 'text/event-stream' },
         body: JSON.stringify(getNativeRequestBody(config.apiPreset, systemPrompt, text, config.apiModel, true)),
@@ -213,8 +251,14 @@ export async function correctTextOpenAICompatibleStreaming(
       const decoder = new TextDecoder();
       let buffer = '';
       let corrected = '';
+      let bytes = 0;
       while (true) {
         const { value, done } = await reader.read();
+        bytes += value?.byteLength ?? 0;
+        if (bytes > maxResponseBytes) {
+          await reader.cancel();
+          throw new Error('The API response exceeded the size limit.');
+        }
         buffer += decoder.decode(value, { stream: !done });
         const lines = buffer.split('\n');
         const remainder = lines.pop() ?? '';
@@ -223,7 +267,7 @@ export async function correctTextOpenAICompatibleStreaming(
         for (const line of lines) {
           const data = line.trim().replace(/^data:\s?/, '');
           if (!data || data === '[DONE]') continue;
-          const event = JSON.parse(data);
+          const event = parseStreamEvent(data);
           const chunk = extractNativeStreamText(config.apiPreset, event);
           if (chunk) {
             corrected += chunk;
@@ -235,7 +279,7 @@ export async function correctTextOpenAICompatibleStreaming(
       if (!corrected.trim()) throw new Error('API returned an empty response');
       return { text: corrected.trim(), durationMs: Date.now() - started };
     }
-    const response = await fetch(getEndpoint(config.apiBaseUrl), {
+    const response = await request(getEndpoint(checkedBaseUrl(config.apiBaseUrl, config.apiPreset)), {
       method: 'POST',
       headers: { ...getHeaders(apiKey), Accept: 'text/event-stream' },
       body: JSON.stringify(getRequestBody(systemPrompt, text, config.apiModel, true)),
@@ -249,8 +293,14 @@ export async function correctTextOpenAICompatibleStreaming(
     let buffer = '';
     let corrected = '';
     let finished = false;
+    let bytes = 0;
     while (!finished) {
       const { value, done } = await reader.read();
+      bytes += value?.byteLength ?? 0;
+      if (bytes > maxResponseBytes) {
+        await reader.cancel();
+        throw new Error('The API response exceeded the size limit.');
+      }
       buffer += decoder.decode(value, { stream: !done });
       const events = buffer.split('\n');
       const remainder = events.pop() ?? '';
@@ -265,7 +315,7 @@ export async function correctTextOpenAICompatibleStreaming(
           break;
         }
         if (!payload) continue;
-        const parsed = JSON.parse(payload) as { choices?: Array<{ delta?: { content?: string } }> };
+        const parsed = parseStreamEvent(payload) as { choices?: Array<{ delta?: { content?: string } }> };
         const chunk = parsed.choices?.[0]?.delta?.content;
         if (chunk) {
           corrected += chunk;
@@ -274,6 +324,7 @@ export async function correctTextOpenAICompatibleStreaming(
       }
       if (done) finished = true;
     }
+    await reader.cancel();
     if (!corrected.trim()) throw new Error('API returned an empty response');
     return { text: corrected.trim(), durationMs: Date.now() - started };
   } finally {

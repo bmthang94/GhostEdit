@@ -1,331 +1,204 @@
-import { spawn, ChildProcess } from 'child_process';
-import * as net from 'net';
-import * as fs from 'fs';
-import * as path from 'path';
-import * as os from 'os';
-import { app } from 'electron';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { request } from 'node:http';
+import * as net from 'node:net';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { Readable } from 'node:stream';
 import type { BonsaiModelSize, BonsaiServerStatus } from '../shared/types';
 import { LLAMA_SERVER_CONFIG } from '../shared/constants';
 import { downloadBonsaiModel, getBonsaiModelPath } from './bonsai-model-manager';
 import { ensureLlamaServerRuntime, getBundledLlamaServerPath } from './llama-runtime-manager';
 
-// ── Module State ──
+interface Server {
+  process: ChildProcess;
+  directory: string;
+  token: string;
+  socketPath?: string;
+  port?: number;
+  size: BonsaiModelSize;
+  healthy: boolean;
+}
 
-let serverProcess: ChildProcess | null = null;
-let serverPort: number | null = null;
-let currentModelSize: BonsaiModelSize | null = null;
-let serverHealthy = false;
-let idleTimer: ReturnType<typeof setTimeout> | null = null;
+let running: Server | undefined;
+let operations: Promise<unknown> = Promise.resolve();
+let shuttingDown = false;
 
 export interface LlamaServerSetupProgress {
   stage: 'server' | 'model' | 'starting';
   progress: number | null;
 }
 
-// ── Paths ──
-
-function getDataDir(): string {
-  return path.join(app.getPath('home'), '.ghostedit');
-}
-
-function getPidFilePath(): string {
-  return path.join(getDataDir(), 'llama-server.pid');
-}
-
-function getLogFilePath(): string {
-  return path.join(getDataDir(), 'llama-server.log');
-}
-
 export function getLlamaServerBinaryPath(): string {
   return getBundledLlamaServerPath();
 }
 
-// ── Port Allocation ──
+function runExclusive<T>(operation: () => Promise<T>): Promise<T> {
+  const next = operations.then(operation, operation);
+  operations = next;
+  return next;
+}
 
 function findFreePort(): Promise<number> {
   return new Promise((resolve, reject) => {
-    const server = net.createServer();
-    server.listen(0, '127.0.0.1', () => {
-      const addr = server.address();
-      if (addr && typeof addr === 'object') {
-        const port = addr.port;
-        server.close(() => resolve(port));
-      } else {
-        server.close(() => reject(new Error('Failed to allocate port')));
-      }
+    const probe = net.createServer();
+    probe.once('error', reject);
+    probe.listen(0, '127.0.0.1', () => {
+      const address = probe.address() as net.AddressInfo;
+      probe.close((error) => error ? reject(error) : resolve(address.port));
     });
-    server.on('error', reject);
   });
 }
 
-// ── Health Check ──
-
-async function waitForHealthy(port: number): Promise<void> {
-  const startTime = Date.now();
-
-  while (Date.now() - startTime < LLAMA_SERVER_CONFIG.healthOverallTimeoutMs) {
-    try {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), LLAMA_SERVER_CONFIG.healthTimeoutPerAttemptMs);
-      const resp = await fetch(`http://127.0.0.1:${port}/health`, { signal: controller.signal });
-      clearTimeout(timeout);
-      if (resp.ok) {
+function serverRequest(server: Server, route: string, body: unknown, signal: AbortSignal): Promise<Response> {
+  return new Promise((resolve, reject) => {
+    const payload = body === undefined ? undefined : JSON.stringify(body);
+    const call = request({
+      ...(server.socketPath ? { socketPath: server.socketPath } : { host: '127.0.0.1', port: server.port }),
+      path: route,
+      method: payload ? 'POST' : 'GET',
+      signal,
+      agent: false,
+      headers: {
+        Authorization: `Bearer ${server.token}`,
+        ...(payload ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) } : {}),
+      },
+    }, (response) => {
+      const status = response.statusCode ?? 502;
+      if (status >= 300 && status < 400) {
+        response.destroy();
+        reject(new Error('The local model redirected the request.'));
         return;
       }
-    } catch {
-      // Server not ready yet, keep polling
-    }
-
-    // Check if process died during startup
-    if (serverProcess && serverProcess.exitCode !== null) {
-      throw new Error(`llama-server exited during startup (code ${serverProcess.exitCode}). Check ${getLogFilePath()}`);
-    }
-
-    await new Promise((r) => setTimeout(r, LLAMA_SERVER_CONFIG.healthPollMs));
-  }
-
-  throw new Error(`llama-server health check timed out after ${LLAMA_SERVER_CONFIG.healthOverallTimeoutMs / 1000}s`);
-}
-
-// ── PID File ──
-
-function writePidFile(pid: number, port: number, modelPath: string): void {
-  const info = { pid, port, modelPath, startedAt: new Date().toISOString() };
-  fs.mkdirSync(getDataDir(), { recursive: true });
-  fs.writeFileSync(getPidFilePath(), JSON.stringify(info, null, 2));
-}
-
-function deletePidFile(): void {
-  try {
-    fs.unlinkSync(getPidFilePath());
-  } catch {
-    // File may not exist
-  }
-}
-
-// ── Orphan Cleanup ──
-
-/** Kill any leftover llama-server from a previous app session using the PID file. */
-function killOrphanedServer(): void {
-  try {
-    const raw = fs.readFileSync(getPidFilePath(), 'utf-8');
-    const info = JSON.parse(raw);
-    if (info?.pid) {
-      try {
-        process.kill(info.pid, 'SIGTERM');
-      } catch {
-        // Process already dead
-      }
-    }
-  } catch {
-    // No PID file or unreadable
-  }
-  deletePidFile();
-}
-
-// ── Start / Stop ──
-
-export async function startLlamaServer(
-  modelSize: BonsaiModelSize,
-  onProgress?: (progress: LlamaServerSetupProgress) => void,
-): Promise<void> {
-  // Kill any orphaned server from a previous app session
-  killOrphanedServer();
-
-  onProgress?.({ stage: 'server', progress: null });
-  const binaryPath = await ensureLlamaServerRuntime((progress) => {
-    onProgress?.({ stage: 'server', progress });
-  });
-
-  onProgress?.({ stage: 'model', progress: null });
-  await downloadBonsaiModel(modelSize, (progress) => {
-    onProgress?.({ stage: 'model', progress });
-  });
-
-  const modelPath = getBonsaiModelPath(modelSize);
-  if (!modelPath) {
-    throw new Error(`Bonsai ${modelSize} model not found. Download it first.`);
-  }
-
-  const port = await findFreePort();
-  onProgress?.({ stage: 'starting', progress: null });
-  const logPath = getLogFilePath();
-  fs.mkdirSync(getDataDir(), { recursive: true });
-  const logFd = fs.openSync(logPath, 'w');
-
-  const args = [
-    '-m', modelPath,
-    '--host', '127.0.0.1',
-    '--port', String(port),
-    '--ctx-size', String(LLAMA_SERVER_CONFIG.ctxSize),
-    '--threads', String(os.cpus().length),
-    '--batch-size', String(LLAMA_SERVER_CONFIG.batchSize),
-    '-ngl', String(LLAMA_SERVER_CONFIG.nGpuLayers),
-  ];
-
-  // Not detached: server dies with the app (prevents orphans)
-  const serverEnv = { ...process.env };
-  if (process.platform === 'linux') {
-    serverEnv.LD_LIBRARY_PATH = [path.dirname(binaryPath), process.env.LD_LIBRARY_PATH]
-      .filter(Boolean)
-      .join(path.delimiter);
-  } else if (process.platform === 'darwin') {
-    serverEnv.DYLD_LIBRARY_PATH = [path.dirname(binaryPath), process.env.DYLD_LIBRARY_PATH]
-      .filter(Boolean)
-      .join(path.delimiter);
-  }
-
-  const child = spawn(binaryPath, args, {
-    stdio: ['ignore', logFd, logFd],
-    env: serverEnv,
-  });
-
-  fs.closeSync(logFd);
-
-  child.on('error', (err) => {
-    console.error('[GhostEdit] llama-server spawn error:', err.message);
-    serverProcess = null;
-    serverHealthy = false;
-    currentModelSize = null;
-    serverPort = null;
-    deletePidFile();
-  });
-
-  child.on('exit', (code) => {
-    console.warn(`[GhostEdit] llama-server exited (code ${code})`);
-    serverProcess = null;
-    serverHealthy = false;
-    currentModelSize = null;
-    serverPort = null;
-    deletePidFile();
-  });
-
-  serverProcess = child;
-  serverPort = port;
-  currentModelSize = modelSize;
-
-  writePidFile(child.pid!, port, modelPath);
-
-  await waitForHealthy(port);
-  serverHealthy = true;
-}
-
-export async function stopLlamaServer(): Promise<void> {
-  clearIdleTimer();
-
-  if (!serverProcess) {
-    deletePidFile();
-    return;
-  }
-
-  const proc = serverProcess;
-  serverProcess = null;
-  serverHealthy = false;
-  currentModelSize = null;
-  serverPort = null;
-
-  // Send SIGTERM (or taskkill on Windows)
-  if (process.platform === 'win32') {
-    try {
-      spawn('taskkill', ['/pid', String(proc.pid), '/f', '/t']);
-    } catch { /* best effort */ }
-  } else {
-    try {
-      proc.kill('SIGTERM');
-    } catch { /* best effort */ }
-  }
-
-  // Wait for graceful exit
-  const exited = await new Promise<boolean>((resolve) => {
-    const timeout = setTimeout(() => resolve(false), LLAMA_SERVER_CONFIG.shutdownGracePeriodMs);
-    proc.on('exit', () => {
-      clearTimeout(timeout);
-      resolve(true);
+      resolve(new Response(Readable.toWeb(response) as never, { status }));
     });
-    // If already exited
-    if (proc.exitCode !== null) {
-      clearTimeout(timeout);
-      resolve(true);
-    }
+    call.once('error', () => reject(new Error('Could not reach the local model.')));
+    call.end(payload);
   });
+}
 
-  // Force kill if still alive
-  if (!exited) {
+export async function requestLlama(size: BonsaiModelSize, body: unknown, configTimeoutSeconds: number): Promise<Response> {
+  const server = await ensureLlamaServer(size);
+  return serverRequest(server, '/v1/chat/completions', body, AbortSignal.timeout(configTimeoutSeconds * 1000));
+}
+
+async function waitForHealthy(server: Server): Promise<void> {
+  const deadline = Date.now() + LLAMA_SERVER_CONFIG.healthOverallTimeoutMs;
+  while (Date.now() < deadline && running === server && !shuttingDown) {
     try {
-      if (process.platform === 'win32') {
-        spawn('taskkill', ['/pid', String(proc.pid), '/f', '/t']);
-      } else {
-        proc.kill('SIGKILL');
-      }
-    } catch { /* best effort */ }
+      const response = await serverRequest(server, '/health', undefined,
+        AbortSignal.timeout(LLAMA_SERVER_CONFIG.healthTimeoutPerAttemptMs));
+      await response.body?.cancel();
+      if (response.ok && running === server) return;
+    } catch {
+      // The native process is still starting.
+    }
+    await new Promise((resolve) => setTimeout(resolve, LLAMA_SERVER_CONFIG.healthPollMs));
   }
-
-  deletePidFile();
+  throw new Error('The local model did not start.');
 }
 
-export async function ensureLlamaServer(
-  modelSize: BonsaiModelSize,
+async function startServer(
+  size: BonsaiModelSize,
   onProgress?: (progress: LlamaServerSetupProgress) => void,
-): Promise<number> {
-  // Already running with correct model
-  if (serverProcess && serverHealthy && currentModelSize === modelSize && serverPort) {
-    return serverPort;
-  }
+): Promise<Server> {
+  onProgress?.({ stage: 'server', progress: null });
+  const binary = await ensureLlamaServerRuntime((progress) => onProgress?.({ stage: 'server', progress }));
+  onProgress?.({ stage: 'model', progress: null });
+  await downloadBonsaiModel(size, (progress) => onProgress?.({ stage: 'model', progress }));
+  const model = getBonsaiModelPath(size);
+  if (!model || shuttingDown) throw new Error('The local model is unavailable.');
 
-  // Running with different model -- restart
-  if (serverProcess) {
-    await stopLlamaServer();
+  const directory = mkdtempSync(path.join(os.tmpdir(), 'ge-'));
+  let server: Server | undefined;
+  try {
+    const token = randomBytes(32).toString('hex');
+    const keyFile = path.join(directory, 'key');
+    writeFileSync(keyFile, token + '\n', { mode: 0o600 });
+    const socketPath = process.platform === 'win32' ? undefined : path.join(directory, 'llama.sock');
+    const port = socketPath ? undefined : await findFreePort();
+    onProgress?.({ stage: 'starting', progress: null });
+    const libraryDirectory = path.dirname(binary);
+    const child = spawn(binary, [
+      '-m', model,
+      '--host', socketPath ?? '127.0.0.1',
+      ...(port ? ['--port', String(port)] : []),
+      '--api-key-file', keyFile,
+      '--no-webui', '--no-slots', '--log-disable',
+      '--ctx-size', String(LLAMA_SERVER_CONFIG.ctxSize),
+      '--threads', String(Math.min(8, os.availableParallelism())),
+      '--batch-size', String(LLAMA_SERVER_CONFIG.batchSize),
+      '-ngl', String(LLAMA_SERVER_CONFIG.nGpuLayers),
+    ], {
+      stdio: 'ignore',
+      env: process.platform === 'win32' ? { SystemRoot: process.env.SystemRoot }
+        : process.platform === 'darwin' ? { DYLD_LIBRARY_PATH: libraryDirectory }
+          : { LD_LIBRARY_PATH: libraryDirectory },
+    });
+    server = { process: child, directory, token, socketPath, port, size, healthy: false };
+    const activeServer = server;
+    running = server;
+    const cleanup = () => {
+      if (running === activeServer) running = undefined;
+      rmSync(directory, { recursive: true, force: true });
+    };
+    child.once('error', cleanup);
+    child.once('exit', cleanup);
+    await waitForHealthy(server);
+    server.healthy = true;
+    return server;
+  } catch (error) {
+    if (server) await stopServer(server);
+    else rmSync(directory, { recursive: true, force: true });
+    throw error;
   }
-
-  await startLlamaServer(modelSize, onProgress);
-  return serverPort!;
 }
 
-// ── Idle Timeout ──
-
-// No-op: server stays alive for the lifetime of the app.
-// Kept as export so callers don't need to change.
-export function resetIdleTimer(): void {}
-
-export function clearIdleTimer(): void {
-  if (idleTimer) {
-    clearTimeout(idleTimer);
-    idleTimer = null;
-  }
+async function stopServer(server: Server): Promise<void> {
+  if (running === server) running = undefined;
+  const child = server.process;
+  if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
+  await new Promise<void>((resolve) => {
+    const timeout = setTimeout(() => child.kill('SIGKILL'), LLAMA_SERVER_CONFIG.shutdownGracePeriodMs);
+    child.once('close', () => {
+      clearTimeout(timeout);
+      resolve();
+    });
+    child.kill('SIGTERM');
+  });
 }
 
-// ── Status ──
+export function ensureLlamaServer(
+  size: BonsaiModelSize,
+  onProgress?: (progress: LlamaServerSetupProgress) => void,
+): Promise<Server> {
+  return runExclusive(async () => {
+    if (running?.healthy && running.size === size) return running;
+    if (running) await stopServer(running);
+    return startServer(size, onProgress);
+  });
+}
+
+export function stopLlamaServer(): Promise<void> {
+  return runExclusive(async () => {
+    if (running) await stopServer(running);
+  });
+}
 
 export function getLlamaServerStatus(): BonsaiServerStatus {
   return {
-    running: serverProcess !== null && serverProcess.exitCode === null,
-    port: serverPort,
-    healthy: serverHealthy,
-    modelSize: currentModelSize,
+    running: !!running,
+    port: running?.port ?? null,
+    healthy: running?.healthy ?? false,
+    modelSize: running?.size ?? null,
   };
 }
 
-// ── Cleanup (synchronous for will-quit) ──
-
 export function shutdownLlamaServer(): void {
-  clearIdleTimer();
-
-  if (!serverProcess) {
-    deletePidFile();
-    return;
+  shuttingDown = true;
+  if (running) {
+    running.process.kill('SIGTERM');
+    rmSync(running.directory, { recursive: true, force: true });
   }
-
-  try {
-    if (process.platform === 'win32') {
-      spawn('taskkill', ['/pid', String(serverProcess.pid), '/f', '/t']);
-    } else {
-      serverProcess.kill('SIGTERM');
-    }
-  } catch { /* best effort */ }
-
-  serverProcess = null;
-  serverHealthy = false;
-  currentModelSize = null;
-  serverPort = null;
-  deletePidFile();
 }

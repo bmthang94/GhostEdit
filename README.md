@@ -30,19 +30,19 @@
 
 ### Key Features
 
-- **Works in every app** -- System-wide hotkey correction, not a browser extension
+- **Review selected text** -- On macOS, run a correction with a global shortcut from an Accessibility-enabled text control
 - **Offline-first AI** -- Built-in Bonsai grammar model runs on-device, no API keys needed
 - **Multi-provider** -- Switch between local AI, Claude, GPT, Gemini, Grok, or any OpenAI-compatible API in one click
-- **Bring your own key** -- OpenAI, OpenRouter, Groq, Together, Grok (xAI), Claude/GPT/Gemini native endpoints, Ollama, LM Studio, and Custom presets, each with its own encrypted key (`~/.ghostedit/api-key-<profile>.enc`)
-- **Real-time monitoring** -- Traffic light indicator shows writing quality as you type
+- **Bring your own key** -- OpenAI, OpenRouter, Groq, Together, Grok (xAI), Claude/GPT/Gemini native endpoints, Ollama, LM Studio, and Custom presets, each with its own encrypted key (`~/.ghostedit/api-key-<profile>-origin.enc`)
+- **Explicit approval** -- Review the original and corrected text before applying or copying
 - **Developer-friendly** -- Preserves code, URLs, @mentions, :emoji:, and file paths
 - **13 languages + tone presets** -- Auto-detect language, choose from 5 writing styles
 
 ### Quick Start
 
-1. **Download** the latest release from [GitHub Releases](https://github.com/nareshnavinash/GhostEdit/releases/latest)
+1. **Build** the local candidate using the [macOS packaging instructions](#build-windows-and-macos-installers)
 2. **Open** GhostEdit -- it lives in your menu bar
-3. **Select text** anywhere and press the hotkey: `Cmd+E` (General provider) / `Cmd+Shift+E` (local) on macOS, `Ctrl+...` on Win/Linux
+3. **Select text**, press `Cmd+E` (configured provider) or `Cmd+Shift+E` (local), then review the correction
 
 <!-- Add screenshot/GIF here: place a demo GIF or screenshot at assets/demo.gif and uncomment the line below -->
 <!-- <p align="center"><img src="assets/demo.gif" width="600" alt="GhostEdit demo"></p> -->
@@ -76,7 +76,7 @@
 - **OpenAI-compatible API** — Bring your own key per provider: OpenAI, OpenRouter, Groq, Together AI, Grok (xAI), Claude/Codex/Gemini native endpoints, or local servers (Ollama, LM Studio); multi-profile setup with per-provider curated models, Refresh discovery, and encrypted key storage
 - **Dictionary pre-pass** — Harper.js (grammar) + nspell (spelling) fix obvious errors before the AI sees the text, making corrections faster and cheaper
 - **Dictionary polish** — Same engine runs again on model output to catch any remaining issues
-- **Diff preview** — Side-by-side streaming diff before accepting changes (Tab to accept, Esc to cancel)
+- **Diff preview** — Side-by-side changes with Accept, Reject and Escape to cancel
 - **Token preservation** — URLs, @mentions, `:emoji:`, \`code\`, email addresses, and file paths are never modified
 - **Tone presets** — Default, Casual, Professional, Academic, and Slack styles
 - **13 languages** — Auto-detect or specify: English, Spanish, French, German, Italian, Portuguese, Japanese, Korean, Chinese, Russian, Arabic, Hindi
@@ -90,10 +90,9 @@
 
 ## Requirements
 
-- **Node.js** >= 18
-- **npm** >= 9
-- **Operating System**: macOS 12+, Windows 10+, or Linux (x64/arm64)
-- **Accessibility permissions** (macOS): Required for keyboard simulation — System Settings > Privacy & Security > Accessibility > enable GhostEdit
+- **Build tools** — Node.js 22.17 or later (verified with 24.11.1 and npm 11.7.0). macOS packaging also requires Xcode Command Line Tools.
+- **macOS 13.3 or later** — The verified selection workflow is implemented using macOS Accessibility. This candidate was tested on Apple Silicon.
+- **Accessibility permissions** — Enable GhostEdit in System Settings > Privacy & Security > Accessibility to read and replace selected text.
 
 ### Optional (for cloud providers)
 
@@ -120,9 +119,9 @@ work offline.
 ### Clone and install dependencies
 
 ```bash
-git clone https://github.com/nareshnavinash/GhostEdit.git
+git clone https://github.com/bmthang94/GhostEdit.git
 cd GhostEdit
-npm install
+npm ci
 ```
 
 Each installer bundles the matching llama.cpp CPU server executable and its
@@ -136,7 +135,8 @@ unless they choose to download it in **Settings > Local Model**.
 ## Quick Start
 
 ```bash
-# Start the app in development mode
+# Prepare the pinned local runtime, then start the development app
+node scripts/download-llama-server.mjs
 npm start
 ```
 
@@ -149,10 +149,9 @@ On first launch, onboarding lets you choose a provider before local model setup:
 
 After setup:
 
-1. Select text in any application
-2. Press the hotkey
-3. A HUD overlay shows "Working..."
-4. The corrected text replaces your selection (or appears in a diff preview)
+1. Select text in an editable field and press the correction shortcut.
+2. Review the proposed changes.
+3. Choose **Accept** to replace the verified selection, or **Reject** to keep the original.
 
 ---
 
@@ -160,21 +159,15 @@ After setup:
 
 ### Basic correction
 
-1. **Select text** in any application (editor, browser, Slack, email, etc.)
-2. **Press the hotkey** (`Cmd+Shift+E` local / `Cmd+E` General-tab provider by default)
-3. GhostEdit captures the selection, corrects it, and pastes the result back
+1. Select text in an editable macOS control and press `Cmd+Shift+E` for the local model or `Cmd+E` for the configured provider.
+2. Review the original and corrected text side by side.
+3. Choose **Accept** to apply the correction. Choose **Reject**, press **Escape**, or close the preview to cancel.
 
-### Diff preview mode
-
-When **Show diff preview** is enabled (default):
-
-1. A preview window opens showing original vs. corrected text side-by-side
-2. Insertions are highlighted in green, deletions in red
-3. Press **Tab** to accept, **Escape** to cancel, **R** to regenerate
+Replacement requires the same application, window, field and range to be active when GhostEdit returns focus. If they changed, select the text again. Use the target editor's own Undo command if it supports undo for Accessibility edits.
 
 ### Clipboard-only mode
 
-When enabled, corrected text is copied to clipboard instead of being pasted back. Useful when paste simulation doesn't work in a specific app.
+Enable **Clipboard-only mode** in Settings > Behavior to get a **Copy Correction** button in the preview. If the target supports reading selected text and the clipboard has stayed the same during review, that button copies the corrected text. Paste it manually where you need it.
 
 ### System tray menu
 
@@ -182,7 +175,6 @@ Right-click (or click on macOS) the tray icon to access:
 
 - **Correct (Local)** — Run the offline model (`Cmd+Shift+E`)
 - **Correct (API)** — Run the General-tab provider (`Cmd+E`)
-- **Undo Last Correction** — Revert the last paste (`Cmd+Shift+Z`)
 - **Settings...** — Open the configuration window
 - **History...** — Browse past corrections
 - **Quit GhostEdit** — Exit the app
@@ -201,15 +193,14 @@ All settings are stored in `~/.ghostedit/config.json` and editable through the S
 
 **Providers** — Per-CLI model + path cards, plus per-API-profile cards (model dropdown with curated + Refresh-discovered models, base URL, encrypted API key per provider)
 
-**Hotkeys** — Record custom global shortcuts (local, General provider, undo, line)
+**Hotkeys** — Record custom correction shortcuts for the local and configured providers
 
 **Behavior** — Toggle features:
 
 | Setting | Description | Default |
 |---------|-------------|---------|
 | Fast correction mode | Greedy decoding for local model (faster, slight quality trade-off) | On |
-| Clipboard-only mode | Copy to clipboard instead of pasting back | Off |
-| Show diff preview | Side-by-side preview before applying | On |
+| Clipboard-only mode | Copy after explicit approval | Off |
 | Sound feedback | Play sound on completion | On |
 | Notify on success | System notification on correction | Off |
 | Developer mode | Show inference device info in tray and settings | Off |
@@ -317,6 +308,8 @@ Default correction model** — GhostEdit only offers providers you have configur
   Custom endpoints even fall back to the SSE streaming path for browser-backed
   bridges.
 
+Built-in HTTPS profiles restrict credentials to their provider origin. A custom key is bound to the origin approved when it was saved. After changing the custom origin, save a key for the new host. Older custom or unlabelled credentials must be entered again. The local profiles accept loopback URLs only.
+
 ### Cloud providers
 
 Cloud providers use their respective CLI tools, spawned as subprocesses. You must install and authenticate the CLI separately.
@@ -383,7 +376,7 @@ The pre-pass means most simple typos ("teh" -> "the") never reach the AI model, 
 +-----------------------------------------------------------+
 |                   Electron Main Process                     |
 |                                                             |
-|  Global Hotkey --> Clipboard Capture --> Token Protection    |
+|  Global Hotkey --> Accessibility Selection --> Token Protection    |
 |       |                                                     |
 |       v                                                     |
 |  Dictionary Pre-pass (Harper + nspell, up to 3 passes)      |
@@ -396,10 +389,10 @@ The pre-pass means most simple typos ("teh" -> "the") never reach the AI model, 
 |    +-- CLI Runner (claude/codex/gemini subprocess)          |
 |    +-- API Runner (OpenAI-compatible + native APIs, stream) |
 |    +-- Local Runner (llama.cpp + Bonsai GGUF server)        |
-|    +-- Inference Window (WebGPU/WASM T5 fallback)           |
+|    +-- T5 Runner (verified local ONNX weights)               |
 |       |                                                     |
 |       v                                                     |
-|  Token Restoration --> Dictionary Polish --> Paste Back      |
+|  Token Restoration --> Dictionary Polish --> Review --> Verified Edit      |
 |       |                                                     |
 |       v                                                     |
 |  History Store --> Correction Cache                          |
@@ -411,7 +404,7 @@ The pre-pass means most simple typos ("teh" -> "the") never reach the AI model, 
 |                  Renderer Process (React)                    |
 |                                                             |
 |  Settings | History | HUD Overlay | Streaming Preview        |
-|           | Onboarding Wizard | Inference Worker             |
+|           | Onboarding Wizard                                |
 +-----------------------------------------------------------+
 ```
 
@@ -419,8 +412,8 @@ The pre-pass means most simple typos ("teh" -> "the") never reach the AI model, 
 
 - **Tray-only app** — No dock icon on macOS (`LSUIElement: true`). Runs silently in the menu bar.
 - **Context isolation** — Renderer processes are sandboxed. All main/renderer communication goes through a secure preload bridge.
-- **Graceful degradation** — If Harper fails to load (WASM issue), nspell still works. If both fail, the AI model handles everything. If the inference window crashes, the main process pipeline takes over.
-- **Fire-and-forget pre-warming** — Model, dictionary checkers, and keyboard simulator are loaded in parallel at startup without blocking the UI.
+- **Graceful degradation** — If Harper fails to load (WASM issue), nspell still works. If both fail, the AI model handles everything.
+- **Fire-and-forget pre-warming** — The local model can load in the background after setup.
 - **Correction cache** — Keyed on `(text, provider, model, tone, language)`. Invalidated on any config change.
 
 ---
@@ -503,13 +496,13 @@ Current: **530 tests across 28 files, all passing**.
 
 ## Building & Packaging
 
-### Package (unsigned)
+### Package for local use
 
 ```bash
 npm run package
 ```
 
-Creates an unpacked app in `out/`.
+Creates an unpacked app in `out/`. macOS builds use an ad-hoc signature for local testing. A distributable release needs a project signing identity and notarization.
 
 ### Build installers
 
@@ -521,7 +514,7 @@ Produces platform-specific installers:
 
 | Platform | Format | Output |
 |----------|--------|--------|
-| macOS | ZIP on Linux; ZIP + DMG on macOS | `out/make/` |
+| macOS | ZIP + DMG on macOS | `out/make/` |
 | Windows | Squirrel (`Setup.exe`) on Windows; ZIP on other hosts | `out/make/` |
 | Linux | Debian | `out/make/deb/x64/` |
 
@@ -558,16 +551,15 @@ npm run make:win
 # Windows ARM64: Squirrel installer on Windows, ZIP on Linux/macOS
 npm run make:win:arm64
 
-# macOS Apple Silicon: ZIP on Linux, ZIP + DMG on macOS
+# macOS Apple Silicon: build on macOS with Xcode Command Line Tools
 npm run make:mac:arm64
 
-# macOS Intel: ZIP on Linux, ZIP + DMG on macOS
+# macOS Intel: build on macOS with Xcode Command Line Tools
 npm run make:mac:x64
 ```
 
 Windows produces the Squirrel installer set, including `Setup.exe`, when built
-on Windows. Cross-builds from Linux or macOS produce a ZIP instead. For macOS
-targets, Linux builds produce only a ZIP; macOS builds produce both ZIP and DMG.
+on Windows. Cross-builds from Linux or macOS produce a ZIP instead. Build macOS targets on macOS to compile the native selection binding. Both ZIP and DMG files are produced.
 Each build bundles only its own OS/architecture server.
 
 ### What gets bundled
@@ -596,7 +588,7 @@ src/
     llama-server-manager.ts      # llama.cpp server lifecycle
     bonsai-model-manager.ts      # Bonsai GGUF download and scanning
     dictionary-checker.ts        # Harper.js + nspell spell/grammar checking
-    clipboard-manager.ts         # Cmd+C/V simulation via nut.js
+    clipboard-manager.ts         # Verified macOS Accessibility selection and replacement
     token-preservation.ts        # Protects URLs, @mentions, code, emoji
     correction-cache.ts          # In-memory correction cache
     history-store.ts             # Persists correction history to JSON
@@ -652,12 +644,12 @@ scripts/
 
 - Make sure text is selected before pressing the hotkey
 - On macOS, grant Accessibility permission: System Settings > Privacy & Security > Accessibility > enable GhostEdit
-- Try clipboard-only mode if paste simulation fails in a specific app
+- If the control exposes the selected text but cannot replace it, try clipboard-only mode
 
 ### "CLI: Not found"
 
 - Install the CLI tool for your chosen provider (see [AI Providers](#ai-providers))
-- Or set the CLI path manually in Settings > General
+- Or select the trusted executable using **Choose File** in Settings > Providers
 
 ### "Authentication required"
 
@@ -701,7 +693,7 @@ scripts/
 
 ---
 
-## What's New in v1.9.0 — Per-Provider API Keys + Simplified Hotkeys
+## Upstream GhostEdit v1.9.0 release notes
 
 **Your API-key system, explained:** every provider preset (OpenAI, OpenRouter, Groq,
 Together, Grok/xAI, Claude/Codex/Gemini native, Ollama, LM Studio, Custom) now keeps

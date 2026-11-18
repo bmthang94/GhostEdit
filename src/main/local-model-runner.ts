@@ -5,6 +5,8 @@ import { app } from 'electron';
 import { LOCAL_PROVIDER, VARIANT_ONNX_FILES, MODEL_VARIANTS, DEFAULT_BUNDLED_VARIANT } from '../shared/constants';
 import { configManager } from './config-manager';
 import { detectBestDevice, getCachedDevice, type DeviceSelection } from './device-selector';
+import modelFiles from './t5-model-files.json';
+import { downloadModelFile, fileMatches, type PinnedFile } from './verified-file';
 import type { AppConfig, CorrectionResult, LocalModelInfo, LocalModelVariant, LocalModelVariantInfo } from '../shared/types';
 
 let pipelinePromise: Promise<any> | null = null;
@@ -153,12 +155,29 @@ export function getLocalModelStatus(): LocalModelInfo {
   };
 }
 
-async function loadPipeline(variant: LocalModelVariant, device?: string): Promise<any> {
-  const { pipeline: createPipeline } = await import('@huggingface/transformers');
-  const cacheDir = getModelDirForVariant(variant);
+function pinnedVariant(variant: LocalModelVariant): { name: string; pinned: PinnedFile }[] {
+  const { encoder, decoder } = VARIANT_ONNX_FILES[variant];
+  const files: Record<string, PinnedFile> = modelFiles.files;
+  return [...SHARED_FILES, `onnx/${encoder}`, `onnx/${decoder}`].map((name) => {
+    const pinned = files[name];
+    if (!pinned) throw new Error('The selected T5 variant has no verified upstream weights. Select INT8 or FP16.');
+    return { name, pinned };
+  });
+}
 
+async function verifiedModelDirectory(variant: LocalModelVariant): Promise<string> {
+  const directory = path.join(getModelDirForVariant(variant), MODEL_SUBPATH);
+  for (const { name, pinned } of pinnedVariant(variant)) {
+    if (!await fileMatches(path.join(directory, name), pinned)) {
+      throw new Error('The T5 model failed verification. Download it again in Settings.');
+    }
+  }
+  return directory;
+}
+
+async function loadPipeline(directory: string, variant: LocalModelVariant, device?: string): Promise<any> {
+  const { pipeline: createPipeline } = await import('@huggingface/transformers');
   const opts: Record<string, any> = {
-    cache_dir: cacheDir,
     local_files_only: true,
   };
 
@@ -171,7 +190,7 @@ async function loadPipeline(variant: LocalModelVariant, device?: string): Promis
     opts.device = device;
   }
 
-  return createPipeline('text2text-generation', LOCAL_PROVIDER.modelRepoId, opts);
+  return createPipeline('text2text-generation', directory, opts);
 }
 
 async function ensureModelLoaded(): Promise<any> {
@@ -180,13 +199,14 @@ async function ensureModelLoaded(): Promise<any> {
 
   // Lazy device detection on first use
   let deviceSel = getCachedDevice();
+  let modelDir: string | undefined;
   if (!deviceSel) {
-    const cacheDir = getModelDirForVariant(desiredVariant);
-    const pipelineOpts: Record<string, any> = { cache_dir: cacheDir, local_files_only: true };
+    modelDir = await verifiedModelDirectory(desiredVariant);
+    const pipelineOpts: Record<string, any> = { local_files_only: true };
     if (desiredVariant !== 'fp32') pipelineOpts.dtype = desiredVariant;
     try {
       const { selection, pipeline: probePipeline } = await detectBestDevice(
-        LOCAL_PROVIDER.modelRepoId, cacheDir, pipelineOpts,
+        modelDir, getModelDirForVariant(desiredVariant), pipelineOpts,
       );
       deviceSel = selection;
       if (probePipeline && selection.runtime === 'node') {
@@ -213,7 +233,7 @@ async function ensureModelLoaded(): Promise<any> {
 
   loadedVariant = desiredVariant;
   loadedDevice = desiredDevice ?? null;
-  pipelinePromise = loadPipeline(desiredVariant, desiredDevice);
+  pipelinePromise = (async () => loadPipeline(modelDir ?? await verifiedModelDirectory(desiredVariant), desiredVariant, desiredDevice))();
   try {
     return await pipelinePromise;
   } catch (e) {
@@ -247,43 +267,26 @@ export function setPreloadedPipeline(pipe: any, variant: LocalModelVariant, devi
  * Download a model variant to the user model directory.
  * Copies shared config/tokenizer files from bundled dir if needed.
  */
-export async function downloadVariant(
-  variant: LocalModelVariant,
-  onProgress?: (progress: number) => void,
-): Promise<void> {
-  const { pipeline: createPipeline } = await import('@huggingface/transformers');
-  const userDir = getUserModelDir();
-  const userModelDir = path.join(userDir, MODEL_SUBPATH);
+const variantDownloads = new Map<LocalModelVariant, Promise<void>>();
 
-  // Ensure user model directory exists
-  fs.mkdirSync(path.join(userModelDir, ONNX_SUBDIR), { recursive: true });
-
-  // Copy shared config/tokenizer files from bundled dir if they don't exist
-  const bundledModelDir = path.join(getBundledModelDir(), MODEL_SUBPATH);
-  for (const file of SHARED_FILES) {
-    const dest = path.join(userModelDir, file);
-    const src = path.join(bundledModelDir, file);
-    if (!fs.existsSync(dest) && fs.existsSync(src)) {
-      fs.copyFileSync(src, dest);
+export function downloadVariant(variant: LocalModelVariant, onProgress?: (progress: number) => void): Promise<void> {
+  const existing = variantDownloads.get(variant);
+  if (existing) return existing;
+  const download = (async () => {
+    const directory = path.join(getUserModelDir(), MODEL_SUBPATH);
+    const files = pinnedVariant(variant);
+    await fs.promises.mkdir(path.join(directory, ONNX_SUBDIR), { recursive: true, mode: 0o700 });
+    for (const [index, { name, pinned }] of files.entries()) {
+      const url = new URL(`https://huggingface.co/${LOCAL_PROVIDER.modelRepoId}/resolve/${modelFiles.revision}/${name}`);
+      await downloadModelFile(url, path.join(directory, name), pinned, (progress) =>
+        onProgress?.(Math.floor((index * 100 + progress) / files.length)));
     }
-  }
-
-  const opts: Record<string, any> = {
-    cache_dir: userDir,
-    local_files_only: false,
-    progress_callback: (info: any) => {
-      if (info?.progress != null && onProgress) {
-        onProgress(Math.round(info.progress));
-      }
-    },
-  };
-
-  if (variant !== 'fp32') {
-    opts.dtype = variant;
-  }
-
-  await createPipeline('text2text-generation', LOCAL_PROVIDER.modelRepoId, opts);
-  invalidateVariantCache();
+    invalidateVariantCache();
+    invalidatePipeline();
+    onProgress?.(100);
+  })().finally(() => variantDownloads.delete(variant));
+  variantDownloads.set(variant, download);
+  return download;
 }
 
 /**

@@ -33,7 +33,7 @@ function schedulePersist(): void {
     if (cache === null) return;
     const filePath = configManager.historyPath;
     fs.promises
-      .writeFile(filePath, JSON.stringify(cache, null, 2), 'utf-8')
+      .writeFile(filePath, JSON.stringify(cache, null, 2), { encoding: 'utf8', mode: 0o600 })
       .catch((err) => {
         console.error('[GhostEdit] Failed to persist history:', err);
       });

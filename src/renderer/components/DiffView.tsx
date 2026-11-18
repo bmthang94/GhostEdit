@@ -4,6 +4,7 @@ import type { DiffSegment } from '../../shared/types';
 interface DiffViewProps {
   segments: DiffSegment[];
   side: 'original' | 'corrected';
+  correctionId?: string;
 }
 
 /**
@@ -11,7 +12,7 @@ interface DiffViewProps {
  * - Original side: shows equal + deletions (red strikethrough)
  * - Corrected side: shows equal + insertions (green underline) with "Why?" tooltip
  */
-const DiffView = React.memo(function DiffView({ segments, side }: DiffViewProps) {
+const DiffView = React.memo(function DiffView({ segments, side, correctionId }: DiffViewProps) {
   const [activeTooltip, setActiveTooltip] = useState<number | null>(null);
   const [tooltipText, setTooltipText] = useState<string>('');
   const [loading, setLoading] = useState(false);
@@ -31,7 +32,8 @@ const DiffView = React.memo(function DiffView({ segments, side }: DiffViewProps)
     const originalText = prevSeg?.kind === 'deletion' ? prevSeg.text : '';
 
     try {
-      const result = await window.ghostedit.explainDiff(originalText, seg.text);
+      if (!correctionId) return;
+      const result = await window.ghostedit.explainDiff(correctionId, originalText, seg.text);
       if (result.success && result.explanation) {
         setTooltipText(result.explanation);
       } else {
@@ -42,7 +44,7 @@ const DiffView = React.memo(function DiffView({ segments, side }: DiffViewProps)
     } finally {
       setLoading(false);
     }
-  }, [activeTooltip, segments]);
+  }, [activeTooltip, segments, correctionId]);
 
   return (
     <div className="text-sm whitespace-pre-wrap leading-relaxed font-mono">
@@ -65,8 +67,8 @@ const DiffView = React.memo(function DiffView({ segments, side }: DiffViewProps)
             <span key={i} className="relative inline">
               <span
                 className="bg-ghost-success/15 text-ghost-success underline decoration-ghost-success cursor-pointer"
-                onClick={() => handleWhyClick(i, seg)}
-                title="Click to see why this was changed"
+                onClick={correctionId ? () => handleWhyClick(i, seg) : undefined}
+                title={correctionId ? 'Click to see why this was changed' : undefined}
               >
                 {seg.text}
               </span>

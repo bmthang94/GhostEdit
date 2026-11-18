@@ -19,7 +19,7 @@ export async function correctText(
   }
   if (config.provider === 'openai-compatible') {
     const apiConfig = { ...config, ...getApiProfileConfig(config) };
-    return correctTextOpenAICompatible(systemPrompt, text, apiConfig, loadApiKey(apiConfig.apiPreset));
+    return correctTextOpenAICompatible(systemPrompt, text, apiConfig, loadApiKey(apiConfig.apiPreset, apiConfig.apiBaseUrl));
   }
   return correctTextCLI(systemPrompt, text, config);
 }
@@ -38,7 +38,7 @@ export async function correctTextStreaming(
   }
   if (config.provider === 'openai-compatible') {
     const apiConfig = { ...config, ...getApiProfileConfig(config) };
-    return correctTextOpenAICompatibleStreaming(systemPrompt, text, onChunk, apiConfig, loadApiKey(apiConfig.apiPreset));
+    return correctTextOpenAICompatibleStreaming(systemPrompt, text, onChunk, apiConfig, loadApiKey(apiConfig.apiPreset, apiConfig.apiBaseUrl));
   }
   return correctTextStreamingCLI(systemPrompt, text, onChunk, config);
 }

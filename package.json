@@ -3,7 +3,7 @@
   "version": "1.9.0",
   "description": "Cross-platform AI text correction from the menu bar",
   "author": "GhostEdit contributors",
-  "main": ".vite/build/index.js",
+  "main": ".vite/build/index.cjs",
   "scripts": {
     "start": "electron-forge start",
     "package": "electron-forge package",
@@ -21,12 +21,14 @@
     "make:mac:x64": "electron-forge make --platform darwin --arch x64"
   },
   "devDependencies": {
-    "@electron-forge/cli": "^7.6.0",
-    "@electron-forge/maker-deb": "^7.11.2",
-    "@electron-forge/maker-dmg": "^7.6.0",
-    "@electron-forge/maker-squirrel": "^7.6.0",
-    "@electron-forge/maker-zip": "^7.6.0",
-    "@electron-forge/plugin-vite": "^7.6.0",
+    "@electron-forge/cli": "8.0.1",
+    "@electron-forge/maker-deb": "8.0.1",
+    "@electron-forge/maker-dmg": "8.0.1",
+    "@electron-forge/maker-squirrel": "8.0.1",
+    "@electron-forge/maker-zip": "8.0.1",
+    "@electron-forge/plugin-fuses": "8.0.1",
+    "@electron-forge/plugin-vite": "8.0.1",
+    "@electron/fuses": "2.1.3",
     "@testing-library/jest-dom": "^6.9.1",
     "@testing-library/react": "^16.3.2",
     "@types/diff-match-patch": "^1.0.36",
@@ -34,18 +36,19 @@
     "@types/react": "^19.2.14",
     "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react": "^4.3.4",
-    "@vitest/coverage-v8": "^4.1.0",
+    "@vitest/coverage-v8": "4.1.12",
     "autoprefixer": "^10.4.20",
-    "electron": "^33.3.1",
+    "electron": "45.3.4",
     "jsdom": "^29.0.0",
+    "node-api-headers": "1.9.0",
     "postcss": "^8.4.49",
     "tailwindcss": "^3.4.17",
     "typescript": "^5.7.0",
     "vite": "^6.0.0",
-    "vitest": "^4.1.0"
+    "vitest": "4.1.12"
   },
   "dependencies": {
-    "@huggingface/transformers": "^3.8.1",
+    "@huggingface/transformers": "4.3.2",
     "@nut-tree-fork/nut-js": "^4.2.6",
     "dictionary-en": "^4.0.0",
     "diff-match-patch": "^1.0.5",
@@ -58,12 +61,12 @@
     "zustand": "^5.0.0"
   },
   "allowScripts": {
-    "electron@33.4.11": true,
     "esbuild@0.25.12": true,
-    "onnxruntime-node@1.21.0": true,
-    "sharp@0.34.5": true,
     "uiohook-napi@1.5.4": true,
     "electron-winstaller@5.4.0": true,
-    "protobufjs@7.6.6": true
+    "protobufjs@7.6.6": true,
+    "onnxruntime-node@1.30.0": true,
+    "fs-xattr@0.3.1": true,
+    "macos-alias@0.2.12": true
   }
 }

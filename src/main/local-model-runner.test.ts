@@ -27,7 +27,9 @@ vi.mock('node:fs', () => {
 });
 
 // Mock config-manager
-const mockConfigLoad = vi.fn((): Record<string, any> => ({ localModelVariant: 'q4f16', localModelSpeed: 'fast', provider: 'local' }));
+const mockConfigLoad = vi.fn((): Record<string, any> => ({ localModelVariant: 'int8', localModelSpeed: 'fast', provider: 'local' }));
+vi.mock('./verified-file', () => ({ fileMatches: vi.fn().mockResolvedValue(true) }));
+
 vi.mock('./config-manager', () => ({
   configManager: {
     load: () => mockConfigLoad(),
@@ -79,7 +81,7 @@ async function freshModule() {
 beforeEach(() => {
   vi.clearAllMocks();
   mockPipeline.mockReset();
-  mockConfigLoad.mockReturnValue({ localModelVariant: 'q4f16', localModelSpeed: 'fast', provider: 'local' });
+  mockConfigLoad.mockReturnValue({ localModelVariant: 'int8', localModelSpeed: 'fast', provider: 'local' });
 });
 
 describe('getBundledModelDir', () => {
@@ -152,7 +154,7 @@ describe('getLocalModelStatus', () => {
     vi.mocked(fs.existsSync).mockReturnValue(false);
     const status = getLocalModelStatus();
     expect(status.ready).toBe(false);
-    expect(status.activeVariant).toBe('q4f16');
+    expect(status.activeVariant).toBe('int8');
     expect(status.variants).toHaveLength(4);
   });
 
@@ -160,13 +162,13 @@ describe('getLocalModelStatus', () => {
     const { getLocalModelStatus } = await freshModule();
     vi.mocked(fs.existsSync).mockImplementation((p) => {
       const ps = String(p);
-      if (ps.includes('q4f16') && ps.includes('resources')) return true;
+      if (ps.includes('int8') && ps.includes('resources')) return true;
       return false;
     });
 
     const status = getLocalModelStatus();
     expect(status.ready).toBe(true);
-    expect(status.activeVariant).toBe('q4f16');
+    expect(status.activeVariant).toBe('int8');
   });
 
   it('reads variant from config', async () => {
@@ -181,7 +183,7 @@ describe('getLocalModelStatus', () => {
 
 describe('ensureModelLoaded (via correctTextLocal)', () => {
   it('passes dtype for non-fp32 variants', async () => {
-    mockConfigLoad.mockReturnValue({ localModelVariant: 'q4f16', localModelSpeed: 'fast', provider: 'local' });
+    mockConfigLoad.mockReturnValue({ localModelVariant: 'int8', localModelSpeed: 'fast', provider: 'local' });
     const { correctTextLocal } = await freshModule();
     const mockPipe = vi.fn().mockResolvedValue([{ generated_text: 'ok' }]);
     mockPipeline.mockResolvedValue(mockPipe);
@@ -190,11 +192,10 @@ describe('ensureModelLoaded (via correctTextLocal)', () => {
 
     expect(mockPipeline).toHaveBeenCalledWith(
       'text2text-generation',
-      'Xenova/t5-base-grammar-correction',
+      expect.stringContaining('/models/Xenova/t5-base-grammar-correction'),
       expect.objectContaining({
         local_files_only: true,
-        cache_dir: expect.stringContaining('models'),
-        dtype: 'q4f16',
+        dtype: 'int8',
       }),
     );
   });
@@ -274,7 +275,7 @@ describe('correctTextLocal', () => {
   });
 
   it('uses greedy decode (num_beams: 1) in fast mode', async () => {
-    mockConfigLoad.mockReturnValue({ localModelVariant: 'q4f16', localModelSpeed: 'fast', provider: 'local' });
+    mockConfigLoad.mockReturnValue({ localModelVariant: 'int8', localModelSpeed: 'fast', provider: 'local' });
     const { correctTextLocal } = await freshModule();
     const mockPipe = vi.fn().mockResolvedValue([{ generated_text: 'fixed' }]);
     mockPipeline.mockResolvedValue(mockPipe);
@@ -294,7 +295,7 @@ describe('correctTextLocal', () => {
   });
 
   it('uses beam search (num_beams: 4) in quality mode', async () => {
-    mockConfigLoad.mockReturnValue({ localModelVariant: 'q4f16', localModelSpeed: 'quality', provider: 'local' });
+    mockConfigLoad.mockReturnValue({ localModelVariant: 'int8', localModelSpeed: 'quality', provider: 'local' });
     const { correctTextLocal } = await freshModule();
     const mockPipe = vi.fn().mockResolvedValue([{ generated_text: 'fixed' }]);
     mockPipeline.mockResolvedValue(mockPipe);
@@ -353,7 +354,7 @@ describe('correctTextLocal', () => {
 
 describe('preWarmModel', () => {
   it('calls ensureModelLoaded when provider is local', async () => {
-    mockConfigLoad.mockReturnValue({ localModelVariant: 'q4f16', localModelSpeed: 'fast', provider: 'local' });
+    mockConfigLoad.mockReturnValue({ localModelVariant: 'int8', localModelSpeed: 'fast', provider: 'local' });
     const mockPipe = vi.fn().mockResolvedValue([{ generated_text: 'ok' }]);
     mockPipeline.mockResolvedValue(mockPipe);
 
@@ -366,7 +367,7 @@ describe('preWarmModel', () => {
   });
 
   it('does not load model when provider is not local', async () => {
-    mockConfigLoad.mockReturnValue({ localModelVariant: 'q4f16', localModelSpeed: 'fast', provider: 'claude' });
+    mockConfigLoad.mockReturnValue({ localModelVariant: 'int8', localModelSpeed: 'fast', provider: 'claude' });
 
     const { preWarmModel } = await freshModule();
     preWarmModel();

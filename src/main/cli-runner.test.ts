@@ -45,6 +45,7 @@ function createMockProcess() {
   const proc = new EventEmitter() as any;
   proc.stdout = new EventEmitter();
   proc.stderr = new EventEmitter();
+  proc.stdin = Object.assign(new EventEmitter(), { end: vi.fn() });
   proc.exitCode = null;
   proc.kill = vi.fn();
   proc.removeAllListeners = vi.fn();

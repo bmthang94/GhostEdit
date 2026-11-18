@@ -1,12 +1,12 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react';
-import type { AppConfig, CLIProviderName, TonePreset, DiffPreviewMode, BonsaiModelSize, BonsaiModelInfo, BonsaiServerStatus, UsageStats, OpenAICompatiblePreset, ApiProviderConfig } from '../../shared/types';
+import type { AppConfig, CLIProviderName, TonePreset, BonsaiModelSize, BonsaiModelInfo, BonsaiServerStatus, UsageStats, OpenAICompatiblePreset, ApiProviderConfig } from '../../shared/types';
 import { CLI_PROVIDERS, API_PRESETS, LANGUAGES, DEFAULT_CONFIG, BONSAI_MODELS, TONE_PROMPTS, getApiProfileConfig, isApiProfileConfigured, getApiProfileModelOptions } from '../../shared/constants';
 import HotkeyInput from '../components/HotkeyInput';
 import Welcome from '../components/Welcome';
 
 // ── Section definitions ──
 
-type Section = 'general' | 'models' | 'providers' | 'hotkeys' | 'behavior' | 'monitoring' | 'prompt' | 'dictionary' | 'stats';
+type Section = 'general' | 'models' | 'providers' | 'hotkeys' | 'behavior' | 'prompt' | 'dictionary' | 'stats';
 
 const SECTIONS: Array<{
   id: Section;
@@ -20,7 +20,6 @@ const SECTIONS: Array<{
   { id: 'providers',  label: 'Providers',  title: 'CLI Providers',  subtitle: 'CLI tools and OpenAI-compatible API configuration', icon: <CloudIcon /> },
   { id: 'hotkeys',    label: 'Hotkeys',    title: 'Hotkeys',    subtitle: 'Keyboard shortcuts for corrections',         icon: <KeyboardIcon /> },
   { id: 'behavior',   label: 'Behavior',   title: 'Behavior',   subtitle: 'Correction workflow and notifications',      icon: <SlidersIcon /> },
-  { id: 'monitoring', label: 'Monitoring', title: 'Real-Time Monitoring', subtitle: 'Passive text analysis and traffic light indicator', icon: <EyeIcon /> },
   { id: 'prompt',     label: 'Prompt',     title: 'System Prompt', subtitle: 'Customize the AI system prompt',          icon: <TextIcon /> },
   { id: 'dictionary', label: 'Dictionary', title: 'Personal Dictionary', subtitle: 'Words to exclude from spell-checking', icon: <BookIcon /> },
   { id: 'stats',      label: 'Statistics', title: 'Usage Statistics', subtitle: 'Your correction history at a glance',  icon: <ChartIcon /> },
@@ -35,6 +34,7 @@ export default function Settings() {
   const [activeSection, setActiveSection] = useState<Section>('general');
   const [cliStatus, setCLIStatus] = useState<Record<string, { found: boolean; path: string | null }>>({});
   const [saved, setSaved] = useState(false);
+  const [settingsError, setSettingsError] = useState('');
   const [bonsaiModels, setBonsaiModels] = useState<BonsaiModelInfo[]>([]);
   const [downloadingBonsai, setDownloadingBonsai] = useState<BonsaiModelSize | null>(null);
   const [bonsaiDownloadProgress, setBonsaiDownloadProgress] = useState(0);
@@ -42,6 +42,7 @@ export default function Settings() {
   const [bonsaiDownloadErrorSize, setBonsaiDownloadErrorSize] = useState<BonsaiModelSize | null>(null);
   const [inferenceDevice, setInferenceDevice] = useState<{ device: string; runtime: string; label: string } | null>(null);
   // API provider state — kept per profile so several providers can be configured at once
+  const [savedKeys, setSavedKeys] = useState<Partial<Record<OpenAICompatiblePreset, boolean>>>({});
   const [apiKeys, setApiKeys] = useState<Partial<Record<OpenAICompatiblePreset, string>>>({});
   const [modelCatalogs, setModelCatalogs] = useState<Partial<Record<OpenAICompatiblePreset, string[]>>>({});
   const [loadingModelsFor, setLoadingModelsFor] = useState<OpenAICompatiblePreset | null>(null);
@@ -58,16 +59,8 @@ export default function Settings() {
   const [newWord, setNewWord] = useState('');
   const [dictSaved, setDictSaved] = useState(false);
 
-  // Whitelist editor state
-  const [newWhitelistApp, setNewWhitelistApp] = useState('');
-
-  // Per-app tone editor state
-  const [newToneApp, setNewToneApp] = useState('');
-
-  // Meeting apps editor state
-  const [newMeetingApp, setNewMeetingApp] = useState('');
-
   // Usage stats state
+  const [newToneApp, setNewToneApp] = useState('');
   const [stats, setStats] = useState<UsageStats | null>(null);
   const [startupSetup, setStartupSetup] = useState<Awaited<ReturnType<typeof window.ghostedit.getStartupSetupStatus>> | null>(null);
   const [retryingStartupSetup, setRetryingStartupSetup] = useState(false);
@@ -92,12 +85,12 @@ export default function Settings() {
       void Promise.all(
         (Object.keys(API_PRESETS) as OpenAICompatiblePreset[]).map(async (profile) => {
           try {
-            return [profile, await window.ghostedit.getApiKey(profile)] as const;
+            return [profile, await window.ghostedit.hasApiKey(profile)] as const;
           } catch {
-            return [profile, ''] as const;
+            return [profile, false] as const;
           }
         }),
-      ).then((entries) => setApiKeys(Object.fromEntries(entries)));
+      ).then((entries) => setSavedKeys(Object.fromEntries(entries)));
       if (normalized !== loaded) void window.ghostedit.saveConfig(normalized);
     });
     window.ghostedit.getCLIStatus().then(setCLIStatus);
@@ -135,7 +128,9 @@ export default function Settings() {
 
   const save = useCallback(async (updated: AppConfig) => {
     setConfig(updated);
-    await window.ghostedit.saveConfig(updated);
+    const result = await window.ghostedit.saveConfig(updated);
+    if (!result.success) throw new Error('Could not save settings.');
+    setSettingsError('');
     setSaved(true);
     setTimeout(() => setSaved(false), 1500);
   }, []);
@@ -172,7 +167,7 @@ export default function Settings() {
     (partial: Partial<AppConfig>) => {
       setConfig((prev) => {
         const updated = { ...prev, ...partial };
-        save(updated);
+        void save(updated).catch(() => setSettingsError('Could not save settings.'));
         return updated;
       });
     },
@@ -225,8 +220,9 @@ export default function Settings() {
     }
   }, [updateApiProfile]);
 
-  const handleSaveApiKey = useCallback(async (profile: OpenAICompatiblePreset) => {
-    const value = (apiKeys[profile] ?? '').trim();
+  const handleSaveApiKey = useCallback(async (profile: OpenAICompatiblePreset, remove = false) => {
+    const value = remove ? '' : (apiKeys[profile] ?? '').trim();
+    if (!value && !remove) return;
     try {
       const result = await window.ghostedit.saveApiKey(value, profile);
       if (!result.success) {
@@ -236,8 +232,9 @@ export default function Settings() {
         }));
         return;
       }
-      setApiKeys((prev) => ({ ...prev, [profile]: value }));
-      setKeyFeedback((prev) => ({ ...prev, [profile]: { saved: true, message: 'API key saved' } }));
+      setApiKeys((prev) => ({ ...prev, [profile]: '' }));
+      setSavedKeys((prev) => ({ ...prev, [profile]: Boolean(value) }));
+      setKeyFeedback((prev) => ({ ...prev, [profile]: { saved: true, message: remove ? 'API key removed' : 'API key saved' } }));
     } catch (err) {
       setKeyFeedback((prev) => ({
         ...prev,
@@ -397,7 +394,7 @@ export default function Settings() {
   }
 
   const isSimpleMode = config.settingsMode !== 'advanced';
-  const SIMPLE_SECTIONS: Section[] = ['general', 'hotkeys', 'monitoring'];
+  const SIMPLE_SECTIONS: Section[] = ['general', 'hotkeys'];
   const visibleSections = isSimpleMode
     ? SECTIONS.filter((s) => SIMPLE_SECTIONS.includes(s.id))
     : SECTIONS;
@@ -406,7 +403,7 @@ export default function Settings() {
   const cliModel = config.cliModels?.[config.cliProvider] ?? config.cliModel;
   // Only providers that are actually configured (per the Providers tab) are offered.
   const configuredApiProfiles = (Object.keys(API_PRESETS) as OpenAICompatiblePreset[]).filter((profile) =>
-    isApiProfileConfigured(config, profile, Boolean(apiKeys[profile])),
+    isApiProfileConfigured(config, profile, Boolean(savedKeys[profile])),
   );
   if (config.provider === 'openai-compatible' && !configuredApiProfiles.includes(config.activeApiProfile)) {
     // Keep the active profile selectable so the dropdown value always has a matching option.
@@ -715,7 +712,21 @@ export default function Settings() {
                       <div className="flex items-center gap-2">
                         <label htmlFor={`cli-path-${cli.name}`} className="w-16 shrink-0 text-[11px] text-ghost-muted">CLI path</label>
                         <input id={`cli-path-${cli.name}`} aria-label={`CLI path for ${cli.displayName}`} type="text" value={config[cli.configPathKey] ?? ''} placeholder="Auto-detect"
-                          onChange={(e) => update({ [cli.configPathKey]: e.target.value } as Partial<AppConfig>)} className="input min-w-0 flex-1" />
+                          readOnly className="input min-w-0 flex-1" />
+                        <button onClick={async () => {
+                          try {
+                            const selected = await window.ghostedit.chooseCLIPath(cli.name);
+                            if (selected) {
+                              setConfig((previous) => ({ ...previous, [cli.configPathKey]: selected }));
+                              setCLIStatus(await window.ghostedit.getCLIStatus());
+                            }
+                          } catch {
+                            setSettingsError('Could not select the CLI executable.');
+                          }
+                        }}>Choose File</button>
+                        {config[cli.configPathKey] && (
+                          <button onClick={() => update({ [cli.configPathKey]: '' })}>Auto-detect</button>
+                        )}
                       </div>
                       <p className="mt-1.5 text-[11px]">
                         {status?.found ? <span className="text-ghost-success">Found: {status.path}</span> : <span className="text-ghost-muted">Not found — install the CLI or set the path manually</span>}
@@ -738,6 +749,7 @@ export default function Settings() {
                     profile={profile}
                     config={config}
                     apiKey={apiKeys[profile] ?? ''}
+                    hasKey={Boolean(savedKeys[profile])}
                     catalog={modelCatalogs[profile] ?? []}
                     loading={loadingModelsFor === profile}
                     listError={modelListErrors[profile] ?? null}
@@ -750,6 +762,7 @@ export default function Settings() {
                     onBaseUrlChange={(baseUrl) => updateApiProfile(profile, { baseUrl })}
                     onRefresh={() => void handleLoadApiModels(profile)}
                     onSaveKey={() => void handleSaveApiKey(profile)}
+                    onRemoveKey={() => void handleSaveApiKey(profile, true)}
                   />
                 ))}
 
@@ -780,18 +793,10 @@ export default function Settings() {
                     />
                   </div>
                 </div>
-                <div className="settings-row">
-                  <div className="flex-1 mr-4">
-                    <p className="text-[13px] font-medium">Undo Last Correction</p>
-                    <p className="text-[11px] text-ghost-muted mb-2">Re-pastes the original text from the most recent correction</p>
-                    <HotkeyInput
-                      value={config.undoHotkeyAccelerator}
-                      onChange={(v) => update({ undoHotkeyAccelerator: v })}
-                    />
-                  </div>
-                </div>
               </>
             )}
+
+            {settingsError && <p role="alert" className="text-ghost-error">{settingsError}</p>}
 
             {/* ── Behavior ── */}
             {activeSection === 'behavior' && (
@@ -804,61 +809,71 @@ export default function Settings() {
                 />
                 <ToggleRow
                   label="Clipboard-only mode"
-                  description="Copy corrected text to clipboard instead of pasting it back"
+                  description="Copy to the clipboard after you approve the correction"
                   checked={config.clipboardOnlyMode}
                   onChange={(v) => update({ clipboardOnlyMode: v })}
                 />
+                {/* Per-App Tone Overrides */}
                 <div className="settings-row">
-                  <div>
-                    <p className="text-[13px] font-medium">Diff preview</p>
-                    <p className="text-[11px] text-ghost-muted">How to show correction comparisons</p>
+                  <div className="flex-1">
+                    <p className="text-[13px] font-medium">Tone per app</p>
+                    <p className="text-[11px] text-ghost-muted">Use a different tone when correcting in specific apps</p>
                   </div>
-                  <select
-                    value={config.diffPreviewMode}
-                    onChange={(e) => update({ diffPreviewMode: e.target.value as DiffPreviewMode })}
-                    className="input w-44"
-                  >
-                    <option value="none">Off</option>
-                    <option value="passive">Passive (auto-close)</option>
-                    <option value="interactive">Interactive (accept/reject)</option>
-                  </select>
                 </div>
-                {config.diffPreviewMode === 'interactive' && (
-                  <div className="settings-row">
-                    <div>
-                      <p className="text-[13px] font-medium">Auto-paste delay</p>
-                      <p className="text-[11px] text-ghost-muted">
-                        Seconds before auto-accepting the preview (0 = manual only)
-                      </p>
-                    </div>
+
+                <div className="ml-1 mt-1 space-y-2">
+                  <div className="flex items-center gap-2">
                     <input
-                      type="number"
-                      min={0}
-                      max={30}
-                      value={config.autoPasteDelaySeconds}
-                      onChange={(e) => update({ autoPasteDelaySeconds: Number(e.target.value) })}
-                      className="input w-20"
+                      type="text"
+                      value={newToneApp}
+                      onChange={(e) => setNewToneApp(e.target.value)}
+                      placeholder="App name (e.g. Slack)..."
+                      className="input flex-1"
                     />
+                    <select
+                      className="input w-36"
+                      onChange={(e) => {
+                        if (!newToneApp.trim()) return;
+                        const overrides = { ...(config.appToneOverrides ?? {}), [newToneApp.trim()]: e.target.value as TonePreset };
+                        update({ appToneOverrides: overrides });
+                        setNewToneApp('');
+                        e.target.value = '';
+                      }}
+                      value=""
+                    >
+                      <option value="" disabled>Add tone...</option>
+                      {(Object.keys(TONE_PROMPTS) as TonePreset[]).map((t) => (
+                        <option key={t} value={t}>{t}</option>
+                      ))}
+                    </select>
                   </div>
-                )}
-                {config.diffPreviewMode === 'passive' && (
-                  <div className="settings-row">
-                    <div>
-                      <p className="text-[13px] font-medium">Preview duration</p>
-                      <p className="text-[11px] text-ghost-muted">
-                        Seconds to show the passive diff overlay
-                      </p>
+                  {Object.keys(config.appToneOverrides ?? {}).length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {Object.entries(config.appToneOverrides).map(([appName, tone]) => (
+                        <span
+                          key={appName}
+                          className="inline-flex items-center gap-1 bg-white/[0.06] border border-white/[0.08] rounded-lg px-2.5 py-1 text-[12px]"
+                        >
+                          {appName} &rarr; {tone}
+                          <button
+                            onClick={() => {
+                              const overrides = { ...config.appToneOverrides };
+                              delete overrides[appName];
+                              update({ appToneOverrides: overrides });
+                            }}
+                            className="text-ghost-muted hover:text-ghost-error ml-0.5"
+                            aria-label={`Remove ${appName}`}
+                          >
+                            &times;
+                          </button>
+                        </span>
+                      ))}
                     </div>
-                    <input
-                      type="number"
-                      min={1}
-                      max={30}
-                      value={config.passivePreviewSeconds}
-                      onChange={(e) => update({ passivePreviewSeconds: Number(e.target.value) })}
-                      className="input w-20"
-                    />
-                  </div>
-                )}
+                  )}
+                </div>
+
+                <div className="border-b border-ghost-row-border my-2" />
+
                 <ToggleRow
                   label="Sound feedback"
                   description="Play a sound when correction fails"
@@ -907,259 +922,6 @@ export default function Settings() {
                     className="input w-20"
                   />
                 </div>
-              </>
-            )}
-
-            {/* ── Monitoring ── */}
-            {activeSection === 'monitoring' && (
-              <>
-                <ToggleRow
-                  label="Enable real-time monitoring"
-                  description="Passively analyze text as you type and show a colored dot on the menu bar icon"
-                  checked={config.monitoringEnabled}
-                  onChange={(v) => update({ monitoringEnabled: v })}
-                />
-
-                {config.monitoringEnabled && (
-                  <>
-                    <div className="settings-row">
-                      <div>
-                        <p className="text-[13px] font-medium">Inactivity timeout</p>
-                        <p className="text-[11px] text-ghost-muted">Seconds of inactivity before hiding the indicator</p>
-                      </div>
-                      <input
-                        type="number"
-                        min={1}
-                        max={30}
-                        value={Math.round(config.trafficLightInactivityMs / 1000)}
-                        onChange={(e) => update({ trafficLightInactivityMs: (Number(e.target.value) || 3) * 1000 })}
-                        className="input w-20"
-                      />
-                    </div>
-
-                    <div className="settings-row">
-                      <div className="flex-1 mr-4">
-                        <p className="text-[13px] font-medium">Correct Line Hotkey</p>
-                        <p className="text-[11px] text-ghost-muted mb-2">Captures the current line and runs the full correction pipeline</p>
-                        <HotkeyInput
-                          value={config.lineHotkeyAccelerator}
-                          onChange={(v) => update({ lineHotkeyAccelerator: v })}
-                        />
-                      </div>
-                    </div>
-
-                    <ToggleRow
-                      label="Background model refinement"
-                      description="Run T5 model in background after idle for deeper analysis (uses more CPU)"
-                      checked={config.backgroundModelRefinement}
-                      onChange={(v) => update({ backgroundModelRefinement: v })}
-                    />
-
-                    <div className="border-b border-ghost-row-border my-2" />
-
-                    <div className="settings-row">
-                      <div>
-                        <p className="text-[13px] font-medium">Active apps</p>
-                        <p className="text-[11px] text-ghost-muted">Which apps to monitor for typing</p>
-                      </div>
-                      <select
-                        value={config.monitoringAppFilter ?? 'all'}
-                        onChange={(e) => update({ monitoringAppFilter: e.target.value as 'all' | 'whitelist' })}
-                        className="input w-44"
-                      >
-                        <option value="all">All apps</option>
-                        <option value="whitelist">Only these apps</option>
-                      </select>
-                    </div>
-
-                    {config.monitoringAppFilter === 'whitelist' && (
-                      <div className="ml-1 mt-1 space-y-2">
-                        <div className="flex items-center gap-2">
-                          <input
-                            type="text"
-                            value={newWhitelistApp}
-                            onChange={(e) => setNewWhitelistApp(e.target.value)}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter' && newWhitelistApp.trim()) {
-                                const apps = [...(config.monitoringAppWhitelist ?? []), newWhitelistApp.trim()];
-                                update({ monitoringAppWhitelist: [...new Set(apps)] });
-                                setNewWhitelistApp('');
-                              }
-                            }}
-                            placeholder="App name (e.g. Slack, Mail)..."
-                            className="input flex-1"
-                          />
-                          <button
-                            onClick={() => {
-                              if (!newWhitelistApp.trim()) return;
-                              const apps = [...(config.monitoringAppWhitelist ?? []), newWhitelistApp.trim()];
-                              update({ monitoringAppWhitelist: [...new Set(apps)] });
-                              setNewWhitelistApp('');
-                            }}
-                            disabled={!newWhitelistApp.trim()}
-                            className="px-3 py-2 rounded-lg bg-ghost-purple/20 text-ghost-purple text-[12px] font-medium hover:bg-ghost-purple/30 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-                          >
-                            Add
-                          </button>
-                        </div>
-                        {(config.monitoringAppWhitelist ?? []).length > 0 && (
-                          <div className="flex flex-wrap gap-1.5">
-                            {config.monitoringAppWhitelist.map((appName) => (
-                              <span
-                                key={appName}
-                                className="inline-flex items-center gap-1 bg-white/[0.06] border border-white/[0.08] rounded-lg px-2.5 py-1 text-[12px]"
-                              >
-                                {appName}
-                                <button
-                                  onClick={() => update({ monitoringAppWhitelist: config.monitoringAppWhitelist.filter((a) => a !== appName) })}
-                                  className="text-ghost-muted hover:text-ghost-error ml-0.5"
-                                  aria-label={`Remove ${appName}`}
-                                >
-                                  &times;
-                                </button>
-                              </span>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    )}
-
-                    <div className="border-b border-ghost-row-border my-2" />
-
-                    {/* Per-App Tone Overrides */}
-                    <div className="settings-row">
-                      <div className="flex-1">
-                        <p className="text-[13px] font-medium">Tone per app</p>
-                        <p className="text-[11px] text-ghost-muted">Use a different tone when correcting in specific apps</p>
-                      </div>
-                    </div>
-
-                    <div className="ml-1 mt-1 space-y-2">
-                      <div className="flex items-center gap-2">
-                        <input
-                          type="text"
-                          value={newToneApp}
-                          onChange={(e) => setNewToneApp(e.target.value)}
-                          placeholder="App name (e.g. Slack)..."
-                          className="input flex-1"
-                        />
-                        <select
-                          className="input w-36"
-                          onChange={(e) => {
-                            if (!newToneApp.trim()) return;
-                            const overrides = { ...(config.appToneOverrides ?? {}), [newToneApp.trim()]: e.target.value as TonePreset };
-                            update({ appToneOverrides: overrides });
-                            setNewToneApp('');
-                            e.target.value = '';
-                          }}
-                          value=""
-                        >
-                          <option value="" disabled>Add tone...</option>
-                          {(Object.keys(TONE_PROMPTS) as TonePreset[]).map((t) => (
-                            <option key={t} value={t}>{t}</option>
-                          ))}
-                        </select>
-                      </div>
-                      {Object.keys(config.appToneOverrides ?? {}).length > 0 && (
-                        <div className="flex flex-wrap gap-1.5">
-                          {Object.entries(config.appToneOverrides).map(([appName, tone]) => (
-                            <span
-                              key={appName}
-                              className="inline-flex items-center gap-1 bg-white/[0.06] border border-white/[0.08] rounded-lg px-2.5 py-1 text-[12px]"
-                            >
-                              {appName} &rarr; {tone}
-                              <button
-                                onClick={() => {
-                                  const overrides = { ...config.appToneOverrides };
-                                  delete overrides[appName];
-                                  update({ appToneOverrides: overrides });
-                                }}
-                                className="text-ghost-muted hover:text-ghost-error ml-0.5"
-                                aria-label={`Remove ${appName}`}
-                              >
-                                &times;
-                              </button>
-                            </span>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="border-b border-ghost-row-border my-2" />
-
-                    {/* Meeting Mode */}
-                    <ToggleRow
-                      label="Meeting mode"
-                      description="Automatically suppress monitoring when a meeting app is active"
-                      checked={config.meetingModeEnabled}
-                      onChange={(v) => update({ meetingModeEnabled: v })}
-                    />
-
-                    {config.meetingModeEnabled && (
-                      <div className="ml-1 mt-1 space-y-2">
-                        <div className="flex items-center gap-2">
-                          <input
-                            type="text"
-                            value={newMeetingApp}
-                            onChange={(e) => setNewMeetingApp(e.target.value)}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter' && newMeetingApp.trim()) {
-                                const apps = [...(config.meetingApps ?? []), newMeetingApp.trim()];
-                                update({ meetingApps: [...new Set(apps)] });
-                                setNewMeetingApp('');
-                              }
-                            }}
-                            placeholder="App name (e.g. Zoom)..."
-                            className="input flex-1"
-                          />
-                          <button
-                            onClick={() => {
-                              if (!newMeetingApp.trim()) return;
-                              const apps = [...(config.meetingApps ?? []), newMeetingApp.trim()];
-                              update({ meetingApps: [...new Set(apps)] });
-                              setNewMeetingApp('');
-                            }}
-                            disabled={!newMeetingApp.trim()}
-                            className="px-3 py-2 rounded-lg bg-ghost-purple/20 text-ghost-purple text-[12px] font-medium hover:bg-ghost-purple/30 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-                          >
-                            Add
-                          </button>
-                        </div>
-                        {(config.meetingApps ?? []).length > 0 && (
-                          <div className="flex flex-wrap gap-1.5">
-                            {config.meetingApps.map((appName) => (
-                              <span
-                                key={appName}
-                                className="inline-flex items-center gap-1 bg-white/[0.06] border border-white/[0.08] rounded-lg px-2.5 py-1 text-[12px]"
-                              >
-                                {appName}
-                                <button
-                                  onClick={() => update({ meetingApps: config.meetingApps.filter((a) => a !== appName) })}
-                                  className="text-ghost-muted hover:text-ghost-error ml-0.5"
-                                  aria-label={`Remove ${appName}`}
-                                >
-                                  &times;
-                                </button>
-                              </span>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    )}
-
-                    {isMac && (
-                      <div className="rounded-lg bg-ghost-warning/10 border border-ghost-warning/20 px-3 py-2 text-[11px] text-ghost-warning/80 mt-3">
-                        macOS requires Accessibility permission for keystroke monitoring.
-                        You will be prompted to grant access when monitoring is first enabled.
-                      </div>
-                    )}
-                  </>
-                )}
-
-                <p className="text-[11px] text-ghost-muted mt-4">
-                  When enabled, a colored dot (green/yellow/red) appears on the menu bar icon while you type.
-                  Click the tray icon to see detected issues and apply fixes. The keystroke buffer is kept in memory only and never persisted.
-                </p>
               </>
             )}
 
@@ -1428,6 +1190,7 @@ interface ApiProviderCardProps {
   profile: OpenAICompatiblePreset;
   config: AppConfig;
   apiKey: string;
+  hasKey: boolean;
   catalog: string[];
   loading: boolean;
   listError: string | null;
@@ -1437,12 +1200,14 @@ interface ApiProviderCardProps {
   onBaseUrlChange: (baseUrl: string) => void;
   onRefresh: () => void;
   onSaveKey: () => void;
+  onRemoveKey: () => void;
 }
 
 function ApiProviderCard({
   profile,
   config,
   apiKey,
+  hasKey,
   catalog,
   loading,
   listError,
@@ -1452,12 +1217,13 @@ function ApiProviderCard({
   onBaseUrlChange,
   onRefresh,
   onSaveKey,
+  onRemoveKey,
 }: ApiProviderCardProps) {
   const preset = API_PRESETS[profile];
   const saved = config.apiProfiles?.[profile];
   const currentModel = saved?.model || preset.model;
   const modelOptions = getApiProfileModelOptions(profile, currentModel, catalog);
-  const configured = isApiProfileConfigured(config, profile, apiKey.trim().length > 0);
+  const configured = isApiProfileConfigured(config, profile, hasKey);
   const isActive = config.activeApiProfile === profile;
   // Only the Custom preset needs a manual endpoint — every other preset has a built-in base URL.
   const showBaseUrl = profile === 'custom';
@@ -1518,17 +1284,19 @@ function ApiProviderCard({
           aria-label={`API key for ${preset.displayName}`}
           type="password"
           value={apiKey}
-          placeholder={preset.requiresApiKey ? 'Required by hosted providers' : 'Optional for this provider'}
+          placeholder={hasKey ? 'Key saved. Enter a new key to replace it.' : preset.requiresApiKey ? 'Required by hosted providers' : 'Optional for this provider'}
           autoComplete="new-password"
           onChange={(e) => onApiKeyChange(e.target.value)}
           className="input min-w-0 flex-1"
         />
         <button
           onClick={onSaveKey}
+          disabled={!apiKey.trim()}
           className="shrink-0 rounded-md bg-white/10 px-3 py-1.5 text-[12px] font-medium text-white hover:bg-white/15"
         >
           Save key
         </button>
+        {hasKey && <button onClick={onRemoveKey} className="text-[12px]">Remove key</button>}
       </div>
       {feedback && (
         <p role={feedback.saved ? 'status' : 'alert'} className={`mt-1.5 text-[11px] ${feedback.saved ? 'text-ghost-success' : 'text-ghost-error'}`}>
@@ -1619,15 +1387,6 @@ function ChartIcon() {
   return (
     <svg width={16} height={16} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round">
       <path d="M2 14V8M6 14V4M10 14V6M14 14V2" />
-    </svg>
-  );
-}
-
-function EyeIcon() {
-  return (
-    <svg width={16} height={16} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round">
-      <path d="M1.5 8s2.5-4.5 6.5-4.5S14.5 8 14.5 8s-2.5 4.5-6.5 4.5S1.5 8 1.5 8z" />
-      <circle cx={8} cy={8} r={2} />
     </svg>
   );
 }

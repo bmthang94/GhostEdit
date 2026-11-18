@@ -4,7 +4,7 @@ import { correctTextOpenAICompatible, correctTextOpenAICompatibleStreaming, list
 
 const config = {
   ...DEFAULT_CONFIG,
-  apiBaseUrl: 'https://api.example.test/v1/',
+  apiBaseUrl: 'https://api.openai.com/v1/',
   apiModel: 'example-model',
   timeoutSeconds: 10,
 };
@@ -22,9 +22,10 @@ describe('OpenAI-compatible API runner', () => {
 
     const models = await listOpenAICompatibleModels('https://api.example.test/v1/', 'secret');
 
-    expect(fetchMock).toHaveBeenCalledWith('https://api.example.test/v1/models', {
+    expect(fetchMock).toHaveBeenCalledWith('https://api.example.test/v1/models', expect.objectContaining({
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer secret' },
-    });
+      redirect: 'error',
+    }));
     expect(models).toEqual(['a-model', 'z-model']);
   });
 
@@ -41,7 +42,7 @@ describe('OpenAI-compatible API runner', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ error: { message: 'Not supported' } }), { status: 404 })));
 
     await expect(listOpenAICompatibleModels('https://api.example.test/v1', ''))
-      .rejects.toThrow('Could not load models (404): Not supported');
+      .rejects.toThrow('Could not load models (404): The provider rejected the request.');
   });
 
   it('sends chat-completion messages and returns the model text', async () => {
@@ -52,7 +53,7 @@ describe('OpenAI-compatible API runner', () => {
 
     const result = await correctTextOpenAICompatible('Fix grammar', 'input text', config, 'secret');
 
-    expect(fetchMock).toHaveBeenCalledWith('https://api.example.test/v1/chat/completions', expect.objectContaining({
+    expect(fetchMock).toHaveBeenCalledWith('https://api.openai.com/v1/chat/completions', expect.objectContaining({
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer secret' },
       body: JSON.stringify({
@@ -108,7 +109,18 @@ describe('OpenAI-compatible API runner', () => {
     }), { status: 401, statusText: 'Unauthorized' })));
 
     await expect(correctTextOpenAICompatible('', 'input', config, 'bad-key'))
-      .rejects.toThrow('API request failed (401): Invalid API key');
+      .rejects.toThrow('API request failed (401): The provider rejected the request.');
+  });
+
+  it('blocks credentials to mismatched provider origins and non-loopback HTTP', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(correctTextOpenAICompatible('', 'input', {
+      ...config, apiBaseUrl: 'https://wrong-host.invalid/v1',
+    }, 'secret')).rejects.toThrow('outside the allowed provider origin');
+    await expect(listOpenAICompatibleModels('http://example.invalid/v1', 'secret'))
+      .rejects.toThrow('outside the allowed provider origin');
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('does not send Authorization when an API key is not required', async () => {
@@ -148,9 +160,9 @@ describe('native provider API runner', () => {
     {
       preset: 'gemini' as const,
       baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
-      endpoint: 'https://generativelanguage.googleapis.com/v1beta/models/gemini-model:generateContent?key=secret',
+      endpoint: 'https://generativelanguage.googleapis.com/v1beta/models/gemini-model:generateContent',
       response: { candidates: [{ content: { parts: [{ text: 'fixed by gemini' }] } }] },
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': 'secret' },
       body: {
         systemInstruction: { parts: [{ text: 'System prompt' }] },
         contents: [{ role: 'user', parts: [{ text: 'original' }] }],
@@ -179,7 +191,7 @@ describe('native provider API runner', () => {
 
     const models = await listApiModels('https://generativelanguage.googleapis.com/v1beta', 'secret', 'gemini');
 
-    expect(fetchMock).toHaveBeenCalledWith('https://generativelanguage.googleapis.com/v1beta/models?key=secret', expect.any(Object));
+    expect(fetchMock).toHaveBeenCalledWith('https://generativelanguage.googleapis.com/v1beta/models', expect.objectContaining({ headers: expect.objectContaining({ 'x-goog-api-key': 'secret' }), redirect: 'error' }));
     expect(models).toEqual(['gemini-2.0-flash', 'gemini-2.5-flash']);
   });
 });

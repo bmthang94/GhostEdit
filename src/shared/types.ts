@@ -122,6 +122,13 @@ export interface UsageStats {
 
 export type DiffSegmentKind = 'equal' | 'insertion' | 'deletion';
 
+export interface CorrectionPreview {
+  id: string;
+  original: string;
+  corrected: string;
+  copy: boolean;
+}
+
 export interface DiffSegment {
   kind: DiffSegmentKind;
   text: string;
@@ -215,32 +222,25 @@ export interface StartupSetupStatus {
 // ── IPC Channel Names ──
 
 export const IPC = {
-  CORRECT_TEXT: 'correct-text',
-  CORRECT_TEXT_STREAMING: 'correct-text-streaming',
-  STREAMING_CHUNK: 'streaming-chunk',
-  STREAMING_DONE: 'streaming-done',
-  STREAMING_ERROR: 'streaming-error',
   GET_CONFIG: 'get-config',
   SAVE_CONFIG: 'save-config',
   GET_HISTORY: 'get-history',
   CLEAR_HISTORY: 'clear-history',
   EXPORT_HISTORY: 'export-history',
-  OPEN_WINDOW: 'open-window',
   HUD_SHOW: 'hud-show',
   HUD_HIDE: 'hud-hide',
   GET_CLI_STATUS: 'get-cli-status',
-  GET_API_KEY: 'get-api-key',
+  HAS_API_KEY: 'has-api-key',
+  CHOOSE_CLI_PATH: 'choose-cli-path',
   SAVE_API_KEY: 'save-api-key',
   GET_API_MODELS: 'get-api-models',
   ACCEPT_CORRECTION: 'accept-correction',
   REJECT_CORRECTION: 'reject-correction',
-  REGENERATE_CORRECTION: 'regenerate-correction',
   GET_LOCAL_MODEL_STATUS: 'get-local-model-status',
   DOWNLOAD_MODEL_VARIANT: 'download-model-variant',
   DOWNLOAD_VARIANT_PROGRESS: 'download-variant-progress',
   DOWNLOAD_VARIANT_ERROR: 'download-variant-error',
-  SET_PREVIEW_ORIGINAL: 'set-preview-original',
-  SET_PREVIEW_CONFIG: 'set-preview-config',
+  SHOW_CORRECTION: 'show-correction',
   PREVIEW_READY: 'preview-ready',
   INFERENCE_COMMAND: 'inference:command',
   INFERENCE_RESULT: 'inference:result',

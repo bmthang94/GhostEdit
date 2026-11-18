@@ -78,7 +78,7 @@ beforeEach(() => {
   window.ghostedit.getUsageStats = vi.fn().mockResolvedValue({ totalCorrections: 0, successfulCorrections: 0, failedCorrections: 0, successRate: 0, totalDurationMs: 0, avgDurationMs: 0, totalWordsProcessed: 0, correctionsByProvider: {}, correctionsByDate: {} }) as any;
   window.ghostedit.getErrorLog = vi.fn().mockResolvedValue([]) as any;
   window.ghostedit.exportHistory = vi.fn().mockResolvedValue({ success: true }) as any;
-  window.ghostedit.getApiKey = vi.fn().mockResolvedValue('') as any;
+  window.ghostedit.hasApiKey = vi.fn().mockResolvedValue(false) as any;
   window.ghostedit.saveApiKey = vi.fn().mockResolvedValue({ success: true }) as any;
   window.ghostedit.getApiModels = vi.fn().mockResolvedValue({ success: true, models: ['gpt-4.1-mini', 'gpt-4.1'] }) as any;
   (window.ghostedit as any).platform = 'darwin';
@@ -280,8 +280,8 @@ describe('Settings component', () => {
 
   it('selects an API profile for Ctrl+E and saves its route', async () => {
     // A saved key marks the profile configured, so it appears in the dropdown.
-    window.ghostedit.getApiKey = vi.fn().mockImplementation((profile?: string) =>
-      Promise.resolve(profile === 'openai' ? 'sk-test' : ''),
+    window.ghostedit.hasApiKey = vi.fn().mockImplementation((profile?: string) =>
+      Promise.resolve(profile === 'openai'),
     ) as any;
 
     render(<Settings />);
@@ -618,8 +618,8 @@ describe('Settings component', () => {
 
   it('General model dropdown lists only configured API providers', async () => {
     // Only grok has a saved key, so it is the only hosted profile offered.
-    window.ghostedit.getApiKey = vi.fn().mockImplementation((profile?: string) =>
-      Promise.resolve(profile === 'grok' ? 'grok-key' : ''),
+    window.ghostedit.hasApiKey = vi.fn().mockImplementation((profile?: string) =>
+      Promise.resolve(profile === 'grok'),
     ) as any;
     // The installed CLI still qualifies as configured.
     window.ghostedit.getCLIStatus = vi.fn().mockResolvedValue({
@@ -697,7 +697,7 @@ describe('Settings component', () => {
 
   // ── Hotkeys Section ──
 
-  it('Hotkeys section shows three HotkeyInput components', async () => {
+  it('Hotkeys section exposes only the two explicit selection shortcuts', async () => {
     render(<Settings />);
     await waitForSettingsLoaded();
 
@@ -706,7 +706,7 @@ describe('Settings component', () => {
 
     await waitFor(() => {
       const inputs = screen.getAllByTestId('hotkey-input');
-      expect(inputs).toHaveLength(3);
+      expect(inputs).toHaveLength(2);
     });
   });
 
@@ -741,99 +741,17 @@ describe('Settings component', () => {
     expect(screen.getByText('Developer mode')).toBeInTheDocument();
   });
 
-  it('Behavior section shows Diff preview dropdown with 3 options', async () => {
-    render(<Settings />);
-    await waitForSettingsLoaded();
-
-    const nav = getSidebar();
-    fireEvent.click(within(nav).getByText('Behavior'));
-
-    await waitFor(() => {
-      expect(screen.getByText('Diff preview')).toBeInTheDocument();
-    });
-
-    const diffRow = screen.getByText('Diff preview').closest('.settings-row');
-    const select = diffRow?.querySelector('select');
-    expect(select).toBeTruthy();
-    const options = select!.querySelectorAll('option');
-    expect(options).toHaveLength(3);
-  });
-
-  it('Behavior section shows auto-paste delay when diffPreviewMode is interactive', async () => {
+  it.each(['none', 'interactive', 'passive'] as const)('keeps explicit approval with inherited %s previews', async (mode) => {
     window.ghostedit.getConfig = vi.fn().mockResolvedValue({
-      ...DEFAULT_CONFIG,
-      firstRunComplete: true,
-      settingsMode: 'advanced',
-      diffPreviewMode: 'interactive',
-    }) as any;
-
+      ...DEFAULT_CONFIG, firstRunComplete: true, settingsMode: 'advanced',
+      diffPreviewMode: mode, autoPasteDelaySeconds: 5,
+    });
     render(<Settings />);
     await waitForSettingsLoaded();
-
-    const nav = getSidebar();
-    fireEvent.click(within(nav).getByText('Behavior'));
-
-    await waitFor(() => {
-      expect(screen.getByText('Auto-paste delay')).toBeInTheDocument();
-    });
-  });
-
-  it('Behavior section hides auto-paste delay when diffPreviewMode is none', async () => {
-    window.ghostedit.getConfig = vi.fn().mockResolvedValue({
-      ...DEFAULT_CONFIG,
-      firstRunComplete: true,
-      settingsMode: 'advanced',
-      diffPreviewMode: 'none',
-    }) as any;
-
-    render(<Settings />);
-    await waitForSettingsLoaded();
-
-    const nav = getSidebar();
-    fireEvent.click(within(nav).getByText('Behavior'));
-
-    await waitFor(() => {
-      expect(screen.getByText('Diff preview')).toBeInTheDocument();
-    });
+    fireEvent.click(within(getSidebar()).getByText('Behavior'));
+    expect(await screen.findByText('Clipboard-only mode')).toBeInTheDocument();
+    expect(screen.queryByText('Diff preview')).not.toBeInTheDocument();
     expect(screen.queryByText('Auto-paste delay')).not.toBeInTheDocument();
-  });
-
-  it('Behavior section shows Preview duration when diffPreviewMode is passive', async () => {
-    window.ghostedit.getConfig = vi.fn().mockResolvedValue({
-      ...DEFAULT_CONFIG,
-      firstRunComplete: true,
-      settingsMode: 'advanced',
-      diffPreviewMode: 'passive',
-    }) as any;
-
-    render(<Settings />);
-    await waitForSettingsLoaded();
-
-    const nav = getSidebar();
-    fireEvent.click(within(nav).getByText('Behavior'));
-
-    await waitFor(() => {
-      expect(screen.getByText('Preview duration')).toBeInTheDocument();
-    });
-  });
-
-  it('Behavior section hides Preview duration when diffPreviewMode is interactive', async () => {
-    window.ghostedit.getConfig = vi.fn().mockResolvedValue({
-      ...DEFAULT_CONFIG,
-      firstRunComplete: true,
-      settingsMode: 'advanced',
-      diffPreviewMode: 'interactive',
-    }) as any;
-
-    render(<Settings />);
-    await waitForSettingsLoaded();
-
-    const nav = getSidebar();
-    fireEvent.click(within(nav).getByText('Behavior'));
-
-    await waitFor(() => {
-      expect(screen.getByText('Diff preview')).toBeInTheDocument();
-    });
     expect(screen.queryByText('Preview duration')).not.toBeInTheDocument();
   });
 

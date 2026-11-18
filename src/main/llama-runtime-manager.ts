@@ -1,6 +1,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { app } from 'electron';
+import { fileMatches, type PinnedFile } from './verified-file';
 
 interface RuntimeTarget {
   binaryName: string;
@@ -27,8 +28,20 @@ export function getBundledLlamaServerPath(): string {
 
 export async function ensureLlamaServerRuntime(onProgress?: (progress: number) => void): Promise<string> {
   const binaryPath = getBundledLlamaServerPath();
-  if (!fs.existsSync(binaryPath)) {
-    throw new Error(`The bundled llama.cpp server is missing for ${process.platform}-${process.arch}. Rebuild GhostEdit with the matching server runtime.`);
+  const directory = path.dirname(binaryPath);
+  const manifest = app.isPackaged
+    ? path.join(__dirname, 'llama-runtime-integrity.json')
+    : path.join(directory, '.llama-server-runtime.json');
+  const { hashes } = JSON.parse(await fs.promises.readFile(manifest, 'utf8')) as { hashes: Record<string, PinnedFile> };
+  if (!Object.hasOwn(hashes, path.basename(binaryPath))) throw new Error('The llama.cpp manifest is incomplete.');
+  const files = await fs.promises.readdir(directory);
+  if (files.some((name) => name !== '.llama-server-runtime.json' && !Object.hasOwn(hashes, name))) {
+    throw new Error('The llama.cpp runtime contains unexpected files.');
+  }
+  for (const [name, pinned] of Object.entries(hashes)) {
+    if (name !== path.basename(name) || !await fileMatches(path.join(directory, name), pinned)) {
+      throw new Error('The llama.cpp runtime failed verification.');
+    }
   }
   onProgress?.(100);
   return binaryPath;

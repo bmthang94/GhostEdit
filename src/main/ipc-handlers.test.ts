@@ -28,7 +28,6 @@ vi.mock('./config-manager', () => ({
 
 vi.mock('./correction-dispatcher', () => ({
   correctText: vi.fn(),
-  correctTextStreaming: vi.fn(),
 }));
 
 const mockGetLocalModelStatus = vi.fn();
@@ -60,36 +59,37 @@ vi.mock('./llama-server-manager', () => ({
   stopLlamaServer: vi.fn(() => Promise.resolve()),
 }));
 
-vi.mock('../shared/constants', () => ({
-  CLI_PROVIDERS: {},
-  DEFAULT_SYSTEM_PROMPT: 'test prompt',
-}));
-
 import { registerIPCHandlers } from './ipc-handlers';
-import { IPC } from '../shared/types';
+import { secureWindow } from './window-security';
+import { IPC, type WindowType } from '../shared/types';
 
 beforeEach(() => {
   vi.clearAllMocks();
   mockDownloadBonsaiModel.mockReset();
   Object.keys(handlers).forEach((k) => delete handlers[k]);
   mockConfigLoad.mockReturnValue({ localModelVariant: 'q4f16', localModelEngine: 'bonsai', bonsaiModelSize: '1.7b' } as any);
-  registerIPCHandlers(vi.fn());
+  registerIPCHandlers((id) => id === 'active' ? { id, original: 'original', corrected: 'corrected', copy: false } : undefined);
 });
 
-function createMockEvent(destroyed = false) {
-  return {
-    sender: {
-      send: vi.fn(),
-      isDestroyed: vi.fn(() => destroyed),
-    },
+function createMockEvent(destroyed = false, role: WindowType = 'settings') {
+  const url = `file:///bundle/index.html?windowType=${role}`;
+  const mainFrame = { url };
+  const sender = {
+    mainFrame,
+    send: vi.fn(),
+    isDestroyed: vi.fn(() => destroyed),
+    setWindowOpenHandler: vi.fn(),
+    on: vi.fn(),
   };
+  secureWindow({ webContents: sender } as unknown as Electron.BrowserWindow, role, url);
+  return { sender, senderFrame: mainFrame };
 }
 
 describe('GET_LOCAL_MODEL_STATUS handler', () => {
   it('returns combined model status with engine info', async () => {
     mockGetLocalModelStatus.mockReturnValue({ ready: true, activeVariant: 'q4f16', variants: [] });
 
-    const result = await handlers[IPC.GET_LOCAL_MODEL_STATUS]();
+    const result = await handlers[IPC.GET_LOCAL_MODEL_STATUS](createMockEvent());
 
     expect(result.engine).toBe('bonsai');
     expect(result.t5).toEqual({ ready: true, activeVariant: 'q4f16', variants: [] });
@@ -114,16 +114,16 @@ describe('SAVE_CONFIG handler', () => {
   it('invalidates pipeline when localModelVariant changes', async () => {
     mockConfigLoad.mockReturnValue({ localModelVariant: 'q4f16' });
 
-    await handlers[IPC.SAVE_CONFIG]({}, { localModelVariant: 'fp16' });
+    await handlers[IPC.SAVE_CONFIG](createMockEvent(), { localModelVariant: 'fp16' });
 
     expect(mockInvalidatePipeline).toHaveBeenCalledTimes(1);
-    expect(mockConfigSave).toHaveBeenCalledWith({ localModelVariant: 'fp16' });
+    expect(mockConfigSave).toHaveBeenCalledWith(expect.objectContaining({ localModelVariant: 'fp16' }));
   });
 
   it('does not invalidate pipeline when localModelVariant stays the same', async () => {
     mockConfigLoad.mockReturnValue({ localModelVariant: 'q4f16' });
 
-    await handlers[IPC.SAVE_CONFIG]({}, { localModelVariant: 'q4f16' });
+    await handlers[IPC.SAVE_CONFIG](createMockEvent(), { localModelVariant: 'q4f16' });
 
     expect(mockInvalidatePipeline).not.toHaveBeenCalled();
   });
@@ -131,7 +131,7 @@ describe('SAVE_CONFIG handler', () => {
   it('emits config-changed event after saving', async () => {
     mockConfigLoad.mockReturnValue({ localModelVariant: 'q4f16' });
 
-    await handlers[IPC.SAVE_CONFIG]({}, { localModelVariant: 'q4f16' });
+    await handlers[IPC.SAVE_CONFIG](createMockEvent(), { localModelVariant: 'q4f16' });
 
     expect(mockEmit).toHaveBeenCalledWith('config-changed');
   });
@@ -165,7 +165,8 @@ describe('DOWNLOAD_MODEL_VARIANT handler', () => {
     mockDownloadVariant.mockImplementation(async (_variant: string, onProgress: Function) => {
       onProgress(50);
     });
-    const event = createMockEvent(true);
+    const event = createMockEvent();
+    event.sender.isDestroyed.mockReturnValueOnce(false).mockReturnValue(true);
 
     await handlers[IPC.DOWNLOAD_MODEL_VARIANT](event, 'fp16');
 
@@ -178,37 +179,32 @@ describe('DOWNLOAD_MODEL_VARIANT handler', () => {
 
     const result = await handlers[IPC.DOWNLOAD_MODEL_VARIANT](event, 'fp32');
 
-    expect(result).toEqual({ success: false, error: 'Error: download failed' });
+    expect(result).toEqual({ success: false, error: 'Model download failed.' });
   });
 });
 
-describe('CORRECT_TEXT_STREAMING handler', () => {
-  it('skips sending chunks when sender is destroyed', async () => {
-    const { correctTextStreaming } = await import('./correction-dispatcher');
-    vi.mocked(correctTextStreaming).mockImplementation(async (_sp, _t, onChunk) => {
-      onChunk('chunk');
-      return { text: 'chunk', durationMs: 10 };
-    });
-
-    const event = createMockEvent(true);
-    const result = await handlers[IPC.CORRECT_TEXT_STREAMING](event, 'prompt', 'text');
-
-    expect(result.success).toBe(true);
-    expect(event.sender.send).not.toHaveBeenCalledWith(IPC.STREAMING_CHUNK, expect.anything());
+describe('IPC sender and payload validation', () => {
+  it('denies other windows, subframes and navigated top frames', () => {
+    const event = createMockEvent();
+    expect(() => handlers[IPC.HAS_API_KEY](createMockEvent(false, 'history'), 'openai')).toThrow('IPC sender denied');
+    expect(() => handlers[IPC.HAS_API_KEY]({ ...event, senderFrame: { ...event.senderFrame } }, 'openai')).toThrow('IPC sender denied');
+    event.senderFrame.url = 'https://example.invalid/';
+    expect(() => handlers[IPC.HAS_API_KEY](event, 'openai')).toThrow('IPC sender denied');
   });
 
-  it('sends chunks when sender is alive', async () => {
-    const { correctTextStreaming } = await import('./correction-dispatcher');
-    vi.mocked(correctTextStreaming).mockImplementation(async (_sp, _t, onChunk) => {
-      onChunk('hello');
-      return { text: 'hello', durationMs: 5 };
+  it('rejects an unknown credential profile and an unapproved CLI path', async () => {
+    const event = createMockEvent();
+    expect(() => handlers[IPC.HAS_API_KEY](event, '../../outside')).toThrow('Invalid API profile');
+    await expect(handlers[IPC.SAVE_CONFIG](event, { claudePath: '/tmp/claude' })).rejects.toThrow('Choose File');
+  });
+
+  it('normalizes inherited automatic edits and monitoring preferences', async () => {
+    await handlers[IPC.SAVE_CONFIG](createMockEvent(), {
+      diffPreviewMode: 'none', autoPasteDelaySeconds: 5, monitoringEnabled: true,
     });
-
-    const event = createMockEvent(false);
-    const result = await handlers[IPC.CORRECT_TEXT_STREAMING](event, 'prompt', 'text');
-
-    expect(result.success).toBe(true);
-    expect(event.sender.send).toHaveBeenCalledWith(IPC.STREAMING_CHUNK, 'hello');
+    expect(mockConfigSave).toHaveBeenCalledWith(expect.objectContaining({
+      diffPreviewMode: 'interactive', autoPasteDelaySeconds: 0, monitoringEnabled: false,
+    }));
   });
 });
 
@@ -226,7 +222,7 @@ describe('CORRECT_INLINE handler', () => {
     } as any);
     vi.mocked(correctText).mockResolvedValue({ text: 'corrected through Gemini', durationMs: 10 });
 
-    const result = await handlers[IPC.CORRECT_INLINE]({}, 'input text');
+    const result = await handlers[IPC.CORRECT_INLINE](createMockEvent(), 'input text');
 
     expect(correctText).toHaveBeenCalledWith(expect.any(String), 'input text', expect.objectContaining({
       provider: 'openai-compatible',
@@ -252,7 +248,7 @@ describe('EXPLAIN_DIFF handler', () => {
     } as any);
     vi.mocked(correctText).mockResolvedValue({ text: 'Grammar correction', durationMs: 10 });
 
-    const result = await handlers[IPC.EXPLAIN_DIFF]({}, 'original', 'corrected');
+    const result = await handlers[IPC.EXPLAIN_DIFF](createMockEvent(false, 'streaming-preview'), 'active', 'original', 'corrected');
 
     expect(correctText).toHaveBeenCalledWith(expect.any(String), '', expect.objectContaining({
       provider: 'openai-compatible',

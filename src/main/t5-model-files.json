@@ -1,0 +1,45 @@
+{
+  "revision": "c439d702d7b7b178b96b64d4dc4537308963c271",
+  "files": {
+    "config.json": {
+      "bytes": 306,
+      "sha256": "04a5b3964be111be2b1e8e81c51a48b0f12d1a5b59af849a33ba018875e5cfc5"
+    },
+    "tokenizer.json": {
+      "bytes": 312,
+      "sha256": "b7d62f44e08f29767b7b61d4c6d9d7af21b561b49b166613a96d62ffe6e3917b"
+    },
+    "tokenizer_config.json": {
+      "bytes": 326,
+      "sha256": "9d3ee877506f308b60b92d1f292d057be2aba0857496628f8ba64f0de69f90c1"
+    },
+    "generation_config.json": {
+      "bytes": 328,
+      "sha256": "e58f925ce6c7287481d0062e4dc4255e9f8ed315b2bce28c12cf0877b12ba067"
+    },
+    "onnx/encoder_model.onnx": {
+      "bytes": 438666565,
+      "sha256": "7987b5abca50543f9da8c2cb6fd86c3319b1f0a0c6d1a5d9be786161ae07a193"
+    },
+    "onnx/encoder_model_int8.onnx": {
+      "bytes": 110388487,
+      "sha256": "910013a2517b5727532dd263ea6dced1152319137517aaadf5c4516e598991cb"
+    },
+    "onnx/encoder_model_fp16.onnx": {
+      "bytes": 219461766,
+      "sha256": "a147245fb2d5462883ca8811692504ff27ad1a810123e35cd49b70e1f17e2112"
+    },
+    "onnx/decoder_model_merged.onnx": {
+      "bytes": 552415928,
+      "sha256": "f45b1f96381666802389569406e8b1a9c26adc0d6b11615f153922c31870250d"
+    },
+    "onnx/decoder_model_merged_int8.onnx": {
+      "bytes": 139724812,
+      "sha256": "144161f2c99cbb448cd9f8746d6d08aa2fe6bae27ffbaf4b497c4eb69f3d48dd"
+    },
+    "onnx/decoder_model_merged_fp16.onnx": {
+      "bytes": 276735308,
+      "sha256": "aabbba98a540d03b8054bce4c2d09d56e0642d16a3e60a725017b36dac3fa22c"
+    }
+  }
+}

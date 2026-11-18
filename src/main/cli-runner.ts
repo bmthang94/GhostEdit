@@ -1,4 +1,8 @@
-import { spawn, type ChildProcess } from 'node:child_process';
+import { spawn } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { StringDecoder } from 'node:string_decoder';
 import type { AppConfig, CLIProviderName, ShellRunnerError, CorrectionResult } from '../shared/types';
 import {
   resolveCLIPath,
@@ -45,243 +49,130 @@ function classifyFailure(
     message: `${CLI_PROVIDERS[provider].displayName} exited with code ${exitCode}`,
     provider,
     exitCode,
-    stderr,
   };
 }
 
-/**
- * Run a one-shot CLI correction.
- */
-export async function correctText(
+const maxOutputBytes = 256 * 1024;
+
+async function runCorrection(
   systemPrompt: string,
   selectedText: string,
   config: AppConfig,
+  onChunk?: (chunk: string) => void,
 ): Promise<CorrectionResult> {
-  if (config.provider === 'local') {
-    throw {
-      type: 'launch-failed',
-      message: 'Local provider should use local-model-runner',
-    } satisfies ShellRunnerError;
+  if (!Object.hasOwn(CLI_PROVIDERS, config.provider)) {
+    throw { type: 'launch-failed', message: 'Local provider should use local-model-runner' } satisfies ShellRunnerError;
   }
 
   const provider = config.provider as CLIProviderName;
-  const customPath = config[CLI_PROVIDERS[provider].configPathKey];
-  const cliPath = resolveCLIPath(provider, customPath || undefined);
-
-  if (!cliPath) {
+  const definition = CLI_PROVIDERS[provider];
+  const cliPath = resolveCLIPath(provider, config[definition.configPathKey] || undefined);
+  if (!cliPath || (process.platform === 'win32' && cliPath.toLowerCase().endsWith('.cmd'))) {
     throw {
       type: 'cli-not-found',
-      message: `${CLI_PROVIDERS[provider].displayName} CLI not found. Install it or set the path in settings.`,
+      message: `${definition.displayName} needs a supported executable. Choose it in Settings.`,
       provider,
     } satisfies ShellRunnerError;
   }
 
-  const fullPrompt = systemPrompt
-    ? `${systemPrompt}\n\nText to correct:\n${selectedText}`
-    : selectedText;
-
-  const model = config.model || undefined;
-  const args = buildCLIArguments(provider, fullPrompt, model);
-
+  const model = config.model?.trim();
+  if (model && !/^[A-Za-z0-9][A-Za-z0-9./:_-]{0,255}$/.test(model)) {
+    throw { type: 'launch-failed', message: 'Invalid CLI model name', provider } satisfies ShellRunnerError;
+  }
+  const prompt = systemPrompt ? `${systemPrompt}\n\nText to correct:\n${selectedText}` : selectedText;
+  const args = buildCLIArguments(provider, model || undefined);
+  const cwd = mkdtempSync(join(tmpdir(), 'ghostedit-cli-'));
   const startTime = Date.now();
+  const env: NodeJS.ProcessEnv = {
+    HOME: homedir(),
+    PATH: buildRuntimePath(),
+    LANG: process.env.LANG,
+    TMPDIR: tmpdir(),
+    ...(process.platform === 'win32' ? {
+      SystemRoot: process.env.SystemRoot, APPDATA: process.env.APPDATA, LOCALAPPDATA: process.env.LOCALAPPDATA,
+      USERPROFILE: process.env.USERPROFILE, TEMP: process.env.TEMP,
+    } : {}),
+  };
 
-  return new Promise<CorrectionResult>((resolve, reject) => {
-    const env: Record<string, string | undefined> = {
-      ...process.env,
-      PATH: buildRuntimePath(),
-    };
-    // Remove env vars that interfere with Claude CLI
-    delete env.CLAUDE_CODE;
-    delete env.CLAUDECODE;
+  try {
+    if (provider === 'gemini') {
+      const settings = join(cwd, 'gemini-system-settings.json');
+      writeFileSync(settings, JSON.stringify({
+        tools: { core: [] },
+        experimental: { enableAgents: false },
+      }), { mode: 0o600 });
+      env.GEMINI_CLI_SYSTEM_SETTINGS_PATH = settings;
+    }
+    return await new Promise<CorrectionResult>((resolve, reject) => {
+      const proc = spawn(cliPath, args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'] });
+      let bytes = 0;
+      let stdout = '';
+      let stderr = '';
+      let exceeded = false;
+      let timedOut = false;
+      const decoder = new StringDecoder('utf8');
+      const timeout = setTimeout(() => {
+        timedOut = true;
+        proc.kill('SIGKILL');
+      }, config.timeoutSeconds * 1000);
 
-    const proc: ChildProcess = spawn(cliPath, args, {
-      env,
-      stdio: ['ignore', 'pipe', 'pipe'],
-      timeout: config.timeoutSeconds * 1000,
-    });
-
-    const stdoutChunks: Buffer[] = [];
-    const stderrChunks: Buffer[] = [];
-
-    proc.stdout?.on('data', (chunk: Buffer) => {
-      stdoutChunks.push(chunk);
-    });
-
-    proc.stderr?.on('data', (chunk: Buffer) => {
-      stderrChunks.push(chunk);
-    });
-
-    proc.on('error', (err) => {
-      reject({
-        type: 'launch-failed',
-        message: `Failed to launch ${CLI_PROVIDERS[provider].displayName}: ${err.message}`,
-        provider,
-      } satisfies ShellRunnerError);
-    });
-
-    proc.on('close', (code) => {
-      const durationMs = Date.now() - startTime;
-      const stdout = Buffer.concat(stdoutChunks).toString();
-      const stderr = Buffer.concat(stderrChunks).toString();
-
-      if (code === null) {
-        reject({
-          type: 'timed-out',
-          message: `${CLI_PROVIDERS[provider].displayName} timed out after ${config.timeoutSeconds}s`,
-          provider,
-        } satisfies ShellRunnerError);
-        return;
+      function track(chunk: Buffer): boolean {
+        bytes += chunk.length;
+        if (!exceeded && bytes <= maxOutputBytes) return true;
+        if (!exceeded) proc.kill('SIGKILL');
+        exceeded = true;
+        return false;
       }
 
-      if (code !== 0) {
-        reject(classifyFailure(provider, code, stdout, stderr));
-        return;
-      }
+      proc.stdout.on('data', (chunk: Buffer) => {
+        if (!track(chunk)) return;
+        const text = decoder.write(chunk);
+        stdout += text;
+        onChunk?.(text);
+      });
+      proc.stderr.on('data', (chunk: Buffer) => {
+        if (track(chunk)) stderr += chunk.toString();
+      });
+      proc.once('error', () => {
+        clearTimeout(timeout);
+        reject({ type: 'launch-failed', message: `Could not start ${definition.displayName}`, provider } satisfies ShellRunnerError);
+      });
+      proc.once('close', (code) => {
+        clearTimeout(timeout);
+        if (exceeded) {
+          reject({ type: 'process-failed', message: 'CLI output exceeded the size limit', provider } satisfies ShellRunnerError);
+        } else if (timedOut || code === null) {
+          reject({ type: 'timed-out', message: `${definition.displayName} timed out`, provider } satisfies ShellRunnerError);
+        } else if (code !== 0) {
+          reject(classifyFailure(provider, code, stdout, stderr));
+        } else {
+          const text = trimOutput(stdout + decoder.end());
+          if (!text) {
+            reject({ type: 'empty-response', message: 'Empty CLI response', provider } satisfies ShellRunnerError);
+          } else {
+            resolve({ text, durationMs: Date.now() - startTime });
+          }
+        }
+      });
 
-      const trimmed = trimOutput(stdout);
-      if (!trimmed) {
-        reject({
-          type: 'empty-response',
-          message: `${CLI_PROVIDERS[provider].displayName} returned an empty response`,
-          provider,
-        } satisfies ShellRunnerError);
-        return;
-      }
-
-      resolve({ text: trimmed, durationMs });
+      // A CLI can exit before it reads stdin. The exit status supplies the user-facing error.
+      proc.stdin.on('error', () => {});
+      proc.stdin.end(prompt);
     });
-
-    // Manual timeout fallback (spawn timeout doesn't always fire)
-    const killTimer = setTimeout(() => {
-      if (proc.exitCode === null) {
-        proc.kill('SIGTERM');
-        setTimeout(() => {
-          if (proc.exitCode === null) proc.kill('SIGKILL');
-        }, 2000);
-      }
-    }, config.timeoutSeconds * 1000);
-
-    // Clean up timer and listeners when process exits
-    proc.once('close', () => {
-      clearTimeout(killTimer);
-      proc.removeAllListeners();
-    });
-  });
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
 }
 
-/**
- * Run a streaming CLI correction.
- * `onChunk` is called with each stdout chunk as it arrives.
- */
-export async function correctTextStreaming(
+export function correctText(systemPrompt: string, text: string, config: AppConfig): Promise<CorrectionResult> {
+  return runCorrection(systemPrompt, text, config);
+}
+
+export function correctTextStreaming(
   systemPrompt: string,
-  selectedText: string,
+  text: string,
   onChunk: (chunk: string) => void,
   config: AppConfig,
 ): Promise<CorrectionResult> {
-  if (config.provider === 'local') {
-    throw {
-      type: 'launch-failed',
-      message: 'Local provider should use local-model-runner',
-    } satisfies ShellRunnerError;
-  }
-
-  const provider = config.provider as CLIProviderName;
-  const customPath = config[CLI_PROVIDERS[provider].configPathKey];
-  const cliPath = resolveCLIPath(provider, customPath || undefined);
-
-  if (!cliPath) {
-    throw {
-      type: 'cli-not-found',
-      message: `${CLI_PROVIDERS[provider].displayName} CLI not found.`,
-      provider,
-    } satisfies ShellRunnerError;
-  }
-
-  const fullPrompt = systemPrompt
-    ? `${systemPrompt}\n\nText to correct:\n${selectedText}`
-    : selectedText;
-
-  const model = config.model || undefined;
-  const args = buildCLIArguments(provider, fullPrompt, model);
-
-  const startTime = Date.now();
-
-  return new Promise<CorrectionResult>((resolve, reject) => {
-    const env: Record<string, string | undefined> = {
-      ...process.env,
-      PATH: buildRuntimePath(),
-    };
-    delete env.CLAUDE_CODE;
-    delete env.CLAUDECODE;
-
-    const proc = spawn(cliPath, args, {
-      env,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-
-    const stdoutChunks: Buffer[] = [];
-    const stderrChunks: Buffer[] = [];
-
-    proc.stdout?.on('data', (chunk: Buffer) => {
-      const text = chunk.toString();
-      stdoutChunks.push(chunk);
-      onChunk(text);
-    });
-
-    proc.stderr?.on('data', (chunk: Buffer) => {
-      stderrChunks.push(chunk);
-    });
-
-    proc.on('error', (err) => {
-      reject({
-        type: 'launch-failed',
-        message: err.message,
-        provider,
-      } satisfies ShellRunnerError);
-    });
-
-    proc.on('close', (code) => {
-      const durationMs = Date.now() - startTime;
-      const stdout = Buffer.concat(stdoutChunks).toString();
-      const stderr = Buffer.concat(stderrChunks).toString();
-
-      if (code === null || code !== 0) {
-        if (code === null) {
-          reject({
-            type: 'timed-out',
-            message: `${CLI_PROVIDERS[provider].displayName} timed out`,
-            provider,
-          } satisfies ShellRunnerError);
-        } else {
-          reject(classifyFailure(provider, code, stdout, stderr));
-        }
-        return;
-      }
-
-      const trimmed = trimOutput(stdout);
-      if (!trimmed) {
-        reject({
-          type: 'empty-response',
-          message: 'Empty response',
-          provider,
-        } satisfies ShellRunnerError);
-        return;
-      }
-
-      resolve({ text: trimmed, durationMs });
-    });
-
-    const killTimer = setTimeout(() => {
-      if (proc.exitCode === null) {
-        proc.kill('SIGTERM');
-      }
-    }, config.timeoutSeconds * 1000);
-
-    // Clean up timer and listeners when process exits
-    proc.once('close', () => {
-      clearTimeout(killTimer);
-      proc.removeAllListeners();
-    });
-  });
+  return runCorrection(systemPrompt, text, config, onChunk);
 }

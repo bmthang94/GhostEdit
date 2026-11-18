@@ -46,6 +46,7 @@ export default function Welcome({ config, onComplete, onConfigUpdate, onInstallL
   const [apiBaseUrl, setApiBaseUrl] = useState(config.apiBaseUrl);
   const [apiModel, setApiModel] = useState(config.apiModel);
   const [apiKey, setApiKey] = useState('');
+  const [keyExists, setKeyExists] = useState(false);
   const [apiKeyLoading, setApiKeyLoading] = useState(true);
   const [apiSetupError, setApiSetupError] = useState<string | null>(null);
 
@@ -62,10 +63,15 @@ export default function Welcome({ config, onComplete, onConfigUpdate, onInstallL
     : STEPS;
 
   useEffect(() => {
-    window.ghostedit.getApiKey(apiPreset)
-      .then(setApiKey)
-      .catch((err: unknown) => setApiSetupError(err instanceof Error ? err.message : String(err)))
-      .finally(() => setApiKeyLoading(false));
+    let current = true;
+    setApiKey('');
+    setKeyExists(false);
+    setApiKeyLoading(true);
+    window.ghostedit.hasApiKey(apiPreset)
+      .then((hasKey) => { if (current) setKeyExists(hasKey); })
+      .catch(() => { if (current) setApiSetupError('Could not check the saved credential.'); })
+      .finally(() => { if (current) setApiKeyLoading(false); });
+    return () => { current = false; };
   }, [apiPreset]);
 
   const handleApiSetupNext = async () => {
@@ -77,9 +83,8 @@ export default function Welcome({ config, onComplete, onConfigUpdate, onInstallL
     }
 
     setApiSetupError(null);
-    const keyResult = await window.ghostedit.saveApiKey(apiKey.trim(), apiPreset);
-    if (!keyResult.success) {
-      setApiSetupError(keyResult.error || 'Could not save API key.');
+    if (!keyExists && API_PRESETS[apiPreset].requiresApiKey && !apiKey.trim()) {
+      setApiSetupError('Enter an API key for this provider.');
       return;
     }
 
@@ -94,6 +99,12 @@ export default function Welcome({ config, onComplete, onConfigUpdate, onInstallL
     };
     try {
       await onConfigUpdate(updates);
+      if (apiKey.trim()) {
+        const result = await window.ghostedit.saveApiKey(apiKey.trim(), apiPreset);
+        if (!result.success) throw new Error(result.error || 'Could not save API key.');
+        setApiKey('');
+        setKeyExists(true);
+      }
       setStep(4);
     } catch (err) {
       setApiSetupError(err instanceof Error ? err.message : 'Could not save API settings.');
@@ -313,11 +324,11 @@ export default function Welcome({ config, onComplete, onConfigUpdate, onInstallL
                 type="password"
                 value={apiKey}
                 onChange={(event) => setApiKey(event.target.value)}
-                placeholder="Not required by every provider"
+                placeholder={keyExists ? 'Key saved' : 'Not required by every provider'}
                 autoComplete="new-password"
                 className="input"
               />
-              <p className="mt-1 text-[11px] text-ghost-muted">Stored encrypted. Leave blank only if your API host does not require a key.</p>
+              <p className="mt-1 text-[11px] text-ghost-muted">Stored encrypted. Leave blank to keep a saved key or use a keyless host.</p>
             </div>
             <div>
               <label htmlFor="welcome-api-model" className="mb-1 block text-xs font-medium">Model</label>

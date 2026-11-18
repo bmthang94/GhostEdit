@@ -5,7 +5,6 @@ import { resolveCLIPath } from './cli-arguments';
 import { CLI_PROVIDERS } from '../shared/constants';
 import { getCachedDevice } from './device-selector';
 import { updateStreak } from './history-store';
-import { getAvailableUpdate } from './auto-updater';
 import type { TrafficLightColor } from '../shared/types';
 
 let tray: Tray | null = null;
@@ -18,11 +17,10 @@ export interface TrayCallbacks {
   onCorrectLocal: () => void;
   onCorrectCLI: () => void;
   onCorrectAPI?: () => void;
-  onUndoLastCorrection: () => void;
+  onUndoLastCorrection?: () => void;
   onOpenSettings: () => void;
   onOpenHistory: () => void;
   onShowSuggestions?: () => void;
-  onDownloadUpdate?: () => void;
   getRecentCorrections?: () => Array<{ original: string; corrected: string; timestamp: number }>;
 }
 
@@ -267,10 +265,10 @@ export function updateMenu(callbacks: TrayCallbacks): void {
       click: callbacks.onCorrectAPI,
     } as Electron.MenuItemConstructorOptions] : []),
     { type: 'separator' },
-    {
+    ...(callbacks.onUndoLastCorrection ? [{
       label: `Undo Last Correction (${formatAccelerator(config.undoHotkeyAccelerator)})`,
       click: callbacks.onUndoLastCorrection,
-    },
+    }] : []),
     ...buildRecentCorrectionsSubmenu(callbacks),
     { type: 'separator' },
     {
@@ -282,10 +280,6 @@ export function updateMenu(callbacks: TrayCallbacks): void {
       click: callbacks.onOpenHistory,
     },
     { type: 'separator' },
-    ...(getAvailableUpdate() ? [{
-      label: `Update available (v${getAvailableUpdate()})`,
-      click: () => callbacks.onDownloadUpdate?.(),
-    } as Electron.MenuItemConstructorOptions] : []),
     {
       label: 'Quit GhostEdit',
       click: () => app.quit(),

@@ -16,7 +16,7 @@ let registeredApiAccelerator: string | null = null;
  */
 export function registerGlobalShortcuts(
   localHandler: ShortcutHandler,
-  undoHandler: ShortcutHandler,
+  undoHandler: ShortcutHandler | undefined,
   lineHandler?: ShortcutHandler,
   apiHandler?: ShortcutHandler,
 ): void {
@@ -27,13 +27,13 @@ export function registerGlobalShortcuts(
   const apiAcc = config.apiHotkeyAccelerator || DEFAULT_CONFIG.apiHotkeyAccelerator;
 
   registerOne(localAcc, localHandler, 'local');
-  if (undoAcc && undoAcc !== localAcc) {
+  if (undoHandler && undoAcc && undoAcc !== localAcc) {
     registerOne(undoAcc, undoHandler, 'undo');
   }
-  if (lineHandler && lineAcc && lineAcc !== localAcc && lineAcc !== undoAcc) {
+  if (lineHandler && lineAcc && lineAcc !== localAcc && (!undoHandler || lineAcc !== undoAcc)) {
     registerOne(lineAcc, lineHandler, 'line');
   }
-  if (apiHandler && apiAcc && ![localAcc, undoAcc, lineAcc].includes(apiAcc)) {
+  if (apiHandler && apiAcc && ![localAcc, undoHandler && undoAcc, lineHandler && lineAcc].includes(apiAcc)) {
     registerOne(apiAcc, apiHandler, 'api');
   }
 }
@@ -64,7 +64,7 @@ function registerOne(accelerator: string, handler: ShortcutHandler, label: strin
  */
 export function refreshGlobalShortcuts(
   localHandler: ShortcutHandler,
-  undoHandler: ShortcutHandler,
+  undoHandler: ShortcutHandler | undefined,
   lineHandler?: ShortcutHandler,
   apiHandler?: ShortcutHandler,
 ): void {
