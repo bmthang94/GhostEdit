@@ -8,11 +8,11 @@
 |---|---|---|
 | Commit | `de1ed14450ff4f189b11cabc88ae1ba89efcd3c0` | `6f43b30f19540263f27868f19ea060a09fa6e1fc` |
 | Lock SHA-256 | `ab28ed96cc68ebac5c2b214b50990f021ace84e1d76d01220db0666c524f4fda` | `ec3ff168d175301307d1b17f9805d64420bba41ffab12c79eda4cbdbd70841b2` |
-| Socket scan | `cdb72b15-82e9-4e19-b384-4e424088084b` | Pending authorization for the private upload. |
+| Socket scan | `cdb72b15-82e9-4e19-b384-4e424088084b` | Owner authorized a manifest-only private scan. Socket returned 403 because the CLI token lacks `full-scans:create`. No scan ID was issued. |
 | Full npm audit | 1 Critical, 46 High, 14 Moderate, 3 Low | 0 Critical, 31 High, 7 Moderate, 0 Low |
 | Production npm audit | 0 Critical, 3 High, 7 Moderate, 0 Low | 0 Critical, 0 High, 7 Moderate, 0 Low |
 
-Baseline commands were `npm audit --package-lock-only --json` and the same with `--omit=dev`. Candidate commands were `npm audit --json` and `npm audit --omit=dev --json` after a clean install. All audit commands reported findings with exit 1. npm counts packages, including findings inherited through dependency edges. The candidate's 31 full-tree High entries originate from two unique High advisories. The seven Moderate entries originate from one unique Moderate advisory. [Baseline advisory ledger](advisories.csv) · [Phase 1 report](01-remediation-report.md)
+Baseline commands were `npm audit --package-lock-only --json` and the same with `--omit=dev`. Candidate commands were `npm audit --json` and `npm audit --omit=dev --json` after a clean install. All audit commands reported findings with exit 1. npm counts packages, including findings inherited through dependency edges. The Socket request used `--tmp --no-set-as-alerts-page` for the candidate commit and included only `package.json` and `package-lock.json`. The rejection is recorded in `out/phase-1/evidence/socket-create.json`. The candidate's 31 full-tree High entries originate from two unique High advisories. The seven Moderate entries originate from one unique Moderate advisory. [Baseline advisory ledger](advisories.csv) · [Phase 1 report](01-remediation-report.md)
 
 ## Critical and High disposition
 
@@ -33,7 +33,7 @@ The remaining production Moderate finding is [GHSA-5v7r-6r5c-r473](https://githu
 - Fuses are disabled for RunAsNode, Node environment options, Node CLI inspection arguments and extra file-protocol privileges. Cookie encryption, embedded ASAR integrity and loading only from ASAR are enabled.
 - `app.asar` contains compiled main/preload/renderer and the loader's verified llama manifest. `app.asar.unpacked` contains uiohook arm64, nut-js universal macOS, ONNX arm64 and sharp arm64 binaries, along with native files for other supported platforms from upstream packages. `Frameworks` contains arm64 Electron and its helpers. `Resources` contains the arm64 selection addon and llama.cpp executable/libraries. The hardware tests used a disposable profile under the current macOS login.
 - The arm64 app booted the pinned Bonsai 1.7B model with no account credential. The packaged process reached health status 200 and returned 401 without the socket credential. Inference corrected the synthetic sentence “She go to school every day.” to “She goes to school every day.” The production OpenAI-compatible adapter also discovered the model and completed two real requests against a separate temporary loopback llama server. The requests exercised the Ollama preset's non-streaming adapter and the Custom preset's SSE adapter. No Ollama daemon or hosted service was used. Unit tests covered API origin constraints, provider-error redaction, role authorization and explicit preview actions.
-- The macOS Accessibility APIs expose capture, check and replacement as separate calls. No compare-and-set is available. The implementation rechecks immediately before setting one attribute and never retries an uncertain edit. Full focused-editor behavior, including mismatched windows with identical text, selection changes and Rich Text pasteboard behavior, needs foreground verification. Unsupported controls fail closed.
+- The macOS Accessibility APIs expose capture, check and replacement as separate calls. No compare-and-set is available. The implementation rechecks immediately before setting one attribute and never retries an uncertain edit. Full focused-editor behavior, including mismatched windows with identical text, selection changes and Rich Text pasteboard behavior, needs foreground verification. The first authorized attempt returned `screen_locked` before a test window opened. Unsupported controls fail closed.
 
 ## Open validation and approval
 
@@ -41,7 +41,7 @@ The remaining production Moderate finding is [GHSA-5v7r-6r5c-r473](https://githu
 |---|---|
 | Project owner and QA | Verify application in TextEdit and Orca with disposable text. Cover Accessibility denied/granted, shortcut dispatch to the focused editor, rejection, closed targets, duplicate text in different windows, stale ranges, failed write, rich clipboard data and concurrent clipboard updates. |
 | Project owner | Supply disposable provider credentials if live vendor CLI and hosted API tests are required. Current evidence covers CLI arguments, isolated stdin, timeout and output paths in the regression suite, and real local inference. |
-| Project owner | Approve a new private Socket scan, or explicitly accept the existing baseline scan plus the refreshed full and production npm audits for this gate. |
+| Project owner | Provide the Socket CLI token with `full-scans:create` in `bmthang` so the authorized private scan can run, or explicitly accept the existing scan plus the refreshed npm audits for this gate. |
 | Project owner | Accept documented residuals and approve the Security Gate separately before any Phase 2 work. Signed distribution and update-feed approval require the project's signing identity and ownership. |
 
 ## Local artifact checksums
