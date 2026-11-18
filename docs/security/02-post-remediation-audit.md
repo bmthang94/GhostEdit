@@ -1,0 +1,56 @@
+# Phase 1 post-remediation audit · 18 November 2026 ICT
+
+**Security Gate pending.** The signed local arm64 candidate builds and launches on Apple Silicon. Foreground Accessibility and edit verification in Orca and TextEdit and owner sign-off remain open. Phase 2 remains pending.
+
+## Audit inputs and results
+
+| Evidence | Baseline | Candidate |
+|---|---|---|
+| Commit | `de1ed14450ff4f189b11cabc88ae1ba89efcd3c0` | `74665249eb60b745be6f6556bcbf1c37ddb089df` |
+| Lock SHA-256 | `ab28ed96cc68ebac5c2b214b50990f021ace84e1d76d01220db0666c524f4fda` | `ec3ff168d175301307d1b17f9805d64420bba41ffab12c79eda4cbdbd70841b2` |
+| Socket scan | `cdb72b15-82e9-4e19-b384-4e424088084b` | Pending authorization for the private upload. |
+| Full npm audit | 1 Critical, 46 High, 14 Moderate, 3 Low | 0 Critical, 31 High, 7 Moderate, 0 Low |
+| Production npm audit | 0 Critical, 3 High, 7 Moderate, 0 Low | 0 Critical, 0 High, 7 Moderate, 0 Low |
+
+Baseline commands were `npm audit --package-lock-only --json` and the same with `--omit=dev`. Candidate commands were `npm audit --json` and `npm audit --omit=dev --json` after a clean install. All audit commands reported findings with exit 1. npm counts packages, including findings inherited through dependency edges. The candidate's 31 full-tree High entries originate from two unique High advisories. The seven Moderate entries originate from one unique Moderate advisory. [Baseline advisory ledger](advisories.csv) · [Phase 1 report](01-remediation-report.md)
+
+## Critical and High disposition
+
+| Scope in the baseline ledger | Candidate evidence and disposition |
+|---|---|
+| Electron (12 High) | Updated to supported Electron 45.3.4. No Electron advisory appears in the candidate npm audit. The actual packaged runtime versions and fuses were measured. |
+| tar (1 Critical, 8 High) | Removed 6.2.1 and the old Git node-gyp subtree through Forge. The sole installed tar is 7.5.23 in the build tree. Neither tar nor the removed Git dependency is in the packaged ASAR. The separate llama archive is size-capped and hash-checked before unpacking, with a controlled staging path. |
+| sharp (3 High) and follow-redirects (1 High) | Resolved after updating Transformers and its sharp/ONNX dependencies and refreshing follow-redirects to 1.16.3. None appears in the candidate production audit. The sharp addon loaded and processed generated PNG data on arm64. |
+| brace-expansion (5 High), extract-zip (2), source-map-js (1), tmp (1), undici (4), Vite (1) | None appears in the candidate full audit. The Forge upgrade removed the old archived ZIP extractor path in favor of Electron's internal extractor. Lock changes and a clean installation also refreshed transitive versions. |
+| picomatch (2 occurrences of one High) | [GHSA-fc5q-39xc-vjpf](https://github.com/advisories/GHSA-fc5q-39xc-vjpf) remains on installed tooling. The queried registry's latest version was 4.0.7. No picomatch is present in the app ASAR. The verified build and tests used the reviewed workspace and repository-owned glob configuration. Keep builds isolated from credentials and untrusted glob inputs. |
+| image-size (1 High) | [GHSA-w3rx-r6r6-pgpr](https://github.com/advisories/GHSA-w3rx-r6r6-pgpr) remains on Forge DMG maker → electron-installer-dmg → appdmg → image-size 0.7.5. The vulnerable ICNS parser takes the DMG background input in this path. Forge supplied the lock-integrity-covered PNG in the maker dependency. Appdmg copies the ICNS icon separately. No image-size is present in the app ASAR. |
+
+The remaining production Moderate finding is [GHSA-5v7r-6r5c-r473](https://github.com/advisories/GHSA-5v7r-6r5c-r473) through nut-js/Jimp and its `file-type` ASF parser. The packaged native modules load, but the active selection and correction workflow reads text via Accessibility and contains no ASF import path. The project owner owns follow-up on these three advisories. Recheck them at promotion, a relevant upstream fix, or 18 December 2026 ICT, whichever comes first. Owner acceptance is pending.
+
+## Packaged runtime and test evidence
+
+- Electron 45.3.4, Chromium 156.0.8078.100 and Node 24.22.3 ran in the Apple Silicon build. `codesign --verify --deep --strict` passed. Signature is ad-hoc, with no Team ID or notarization.
+- Fuses are disabled for RunAsNode, Node environment options, Node CLI inspection arguments and extra file-protocol privileges. Cookie encryption, embedded ASAR integrity and loading only from ASAR are enabled.
+- `app.asar` contains compiled main/preload/renderer and the loader's verified llama manifest. `app.asar.unpacked` contains uiohook arm64, nut-js universal macOS, ONNX arm64 and sharp arm64 binaries, along with native files for other supported platforms from upstream packages. `Frameworks` contains arm64 Electron and its helpers. `Resources` contains the arm64 selection addon and llama.cpp executable/libraries. The hardware tests used a disposable profile under the current macOS login.
+- The arm64 app booted the pinned Bonsai 1.7B model with no account credential. The packaged process reached health status 200 and returned 401 without the socket credential. Inference corrected the synthetic sentence “She go to school every day.” to “She goes to school every day.” The production OpenAI-compatible adapter also discovered the model and completed two real requests against a separate temporary loopback llama server. The requests exercised the Ollama preset's non-streaming adapter and the Custom preset's SSE adapter. No Ollama daemon or hosted service was used. Unit tests covered API origin constraints, provider-error redaction, role authorization and explicit preview actions.
+- The macOS Accessibility APIs expose capture, check and replacement as separate calls. No compare-and-set is available. The implementation rechecks immediately before setting one attribute and never retries an uncertain edit. Full focused-editor behavior, including mismatched windows with identical text, selection changes and Rich Text pasteboard behavior, needs foreground verification. Unsupported controls fail closed.
+
+## Open validation and approval
+
+| Owner | Remaining criterion |
+|---|---|
+| Project owner and QA | Verify application in TextEdit and Orca with disposable text. Cover Accessibility denied/granted, shortcut dispatch to the focused editor, rejection, closed targets, duplicate text in different windows, stale ranges, failed write, rich clipboard data and concurrent clipboard updates. |
+| Project owner | Supply disposable provider credentials if live vendor CLI and hosted API tests are required. Current evidence covers CLI arguments, isolated stdin, timeout and output paths in the regression suite, and real local inference. |
+| Project owner | Approve a new private Socket scan, or explicitly accept the existing baseline scan plus the refreshed full and production npm audits for this gate. |
+| Project owner | Accept documented residuals and approve the Security Gate separately before any Phase 2 work. Signed distribution and update-feed approval require the project's signing identity and ownership. |
+
+## Local artifact checksums
+
+<table>
+<tr><th>File under <code>out/phase-1</code></th><th>SHA-256</th></tr>
+<tr><td><code>GhostEdit-1.9.0-arm64.dmg</code></td><td><code>7cfa33c9342bef43720862f329826a0b03c0359c10f5997290ca030c7af24394</code></td></tr>
+<tr><td><code>GhostEdit-darwin-arm64-1.9.0.zip</code></td><td><code>8ce6939be000c174f2c650f84f8de63bf44e2e6c4ccfe891f21e46a333d5b211</code></td></tr>
+<tr><td><code>GhostEdit.app/Contents/Resources/app.asar</code></td><td><code>e899f6bc5c9fc033557fffbeca32663c131caa6b6f89ea0ac505f5227ee17e82</code></td></tr>
+</table>
+
+Run `shasum -a 256` on the listed paths and `codesign --verify --deep --strict out/phase-1/GhostEdit.app` on the bundle. Raw npm audits and package, renderer and runtime logs are in `out/phase-1/evidence` on the build host.
