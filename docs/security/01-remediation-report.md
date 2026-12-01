@@ -5,6 +5,7 @@
 | Baseline | `de1ed14450ff4f189b11cabc88ae1ba89efcd3c0`, Socket `cdb72b15-82e9-4e19-b384-4e424088084b` |
 | Owner decision | The owner approved both Phase 1 scope items on 18 November 2026 and later authorized foreground testing with disposable text and a private Socket scan limited to the two npm manifests. |
 | Candidate | `6f43b30f19540263f27868f19ea060a09fa6e1fc` on `security/english-coach-phase-1`. |
+| Candidate Socket scan | `ae697a2c-4c97-40cf-aadf-9cc61b8887bf`, GitHub-integrated scan of `8029a00` with the same npm manifests as the packaged candidate. No alerts at Socket's warn or error policy level. [Audit](02-post-remediation-audit.md#audit-inputs-and-results). |
 | Gate | Pending remaining validation, residual-risk acceptance and separate owner sign-off. Orca's unconfirmed replacement is a known limitation, with explicit clipboard copy planned for Phase 2. [Post-remediation audit](02-post-remediation-audit.md). |
 
 ## Dependency and build changes

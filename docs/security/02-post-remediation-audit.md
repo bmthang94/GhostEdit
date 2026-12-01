@@ -8,13 +8,15 @@
 |---|---|---|
 | Commit | `de1ed14450ff4f189b11cabc88ae1ba89efcd3c0` | `6f43b30f19540263f27868f19ea060a09fa6e1fc` |
 | Lock SHA-256 | `ab28ed96cc68ebac5c2b214b50990f021ace84e1d76d01220db0666c524f4fda` | `ec3ff168d175301307d1b17f9805d64420bba41ffab12c79eda4cbdbd70841b2` |
-| Socket scan | `cdb72b15-82e9-4e19-b384-4e424088084b` | Owner authorized a manifest-only private scan. The initial 403 named `full-scans:create`. The retry after the reported permission change returned a generic 403 and issued no scan ID. |
+| Socket scan | `cdb72b15-82e9-4e19-b384-4e424088084b` | `ae697a2c-4c97-40cf-aadf-9cc61b8887bf`, GitHub integration scan of `8029a0075a6d3772ae06be500734ea930daeda1a` on `main`. |
 | Full npm audit | 1 Critical, 46 High, 14 Moderate, 3 Low | 0 Critical, 31 High, 7 Moderate, 0 Low |
 | Production npm audit | 0 Critical, 3 High, 7 Moderate, 0 Low | 0 Critical, 0 High, 7 Moderate, 0 Low |
 
 Baseline commands were `npm audit --package-lock-only --json` and the same with `--omit=dev`. Candidate commands were `npm audit --json` and `npm audit --omit=dev --json` after a clean install. All audit commands reported findings with exit 1. npm counts packages, including findings inherited through dependency edges. The candidate's 31 full-tree High entries originate from two unique High advisories. The seven Moderate entries originate from one unique Moderate advisory. [Baseline advisory ledger](advisories.csv) · [Phase 1 report](01-remediation-report.md)
 
-Socket creation requests used `--tmp --no-set-as-alerts-page` and included only the candidate's `package.json` and `package-lock.json`. The retries used manifests extracted from the candidate commit and verified the lock digest. The configured CLI credential could read the baseline scan metadata for `bmthang/GhostEdit`. A further retry after the owner reported adding `full-scans:create` again returned a generic 403 and issued no scan ID. After the owner signed in with a new token using `socket login --api-token`, another attempt also returned a generic 403. Responses are in `out/phase-1/evidence/socket-create.json`, `socket-create-retry.json`, `socket-create-current.json` and `socket-create-new-token.json` on the build host. [Socket scan permissions](https://docs.socket.dev/docs/socket-scan)
+The owner's GitHub-integrated [Phase 1 Socket scan](https://socket.dev/dashboard/org/bmthang/sbom/ae697a2c-4c97-40cf-aadf-9cc61b8887bf) was created at 19:35:43 ICT on 18 November 2026. Its commit `8029a00` has the same `package.json` and `package-lock.json` as packaged candidate `6f43b30`, verified with Git. Socket CLI `scan report --fold=version --report-level warn` returned `healthy: true` and no alerts at warn or error policy level. At `--report-level defer`, the folded report included 9 monitor and 365 ignore entries. These counts describe the folded response, not all individual occurrences or all distinct alert types. License policy was not included. Raw reports for the candidate and baseline are stored under `out/phase-1/evidence/socket-report-*.json` on the build host. npm audit results and residuals remain applicable.
+
+The prior CLI scan creation attempts used `--tmp --no-set-as-alerts-page` and submitted only the candidate's two npm manifests. The API returned 403, including after the owner signed in with a new token. Responses remain in `out/phase-1/evidence/socket-create*.json`. A later scan `82881983-2267-4ac7-a597-9deb84230e28` points to baseline `de1ed14`, so it is not the candidate scan.
 
 ## Critical and High disposition
 
@@ -62,7 +64,7 @@ The isolated process log recorded intermittent HUD load errors (`ERR_FAILED (-2)
 |---|---|
 | Project owner and QA | Complete packaged application-level Accessibility-denied and clipboard-only review QA. Review the HUD load failure and its effect on feedback. Component-level evidence is recorded above. |
 | Project owner | Supply disposable provider credentials if live vendor CLI and hosted API tests are required. Current evidence covers CLI arguments, isolated stdin, timeout and output paths in the regression suite, and real local inference. |
-| Project owner | Verify `full-scans:create` for the credential actually configured in Socket CLI for `bmthang` and resolve the creation denial, or explicitly accept the baseline Socket scan plus the refreshed npm audits for this gate. |
+| Project owner and QA | Review the candidate Socket scan alongside the npm audit and recorded residuals. The authorized GitHub-integrated scan supplies candidate evidence despite the CLI creation denial. |
 | Project owner | Accept documented residuals and approve the Security Gate separately before any Phase 2 work. Signed distribution and update-feed approval require the project's signing identity and ownership. |
 
 ## Local artifact checksums
